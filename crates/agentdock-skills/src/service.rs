@@ -1186,7 +1186,7 @@ fn copy_skill_tree(source: &Path, destination: &Path) -> Result<()> {
             use std::os::unix::fs::PermissionsExt;
             let executable = entry
                 .metadata()
-                .map(|metadata| metadata.permissions().mode() & 0o111 != 0)
+                .map(|metadata| walkdir::os::unix::PermissionsExt::mode(&metadata.permissions()) & 0o111 != 0)
                 .unwrap_or(false);
             let mode = if executable { 0o755 } else { 0o644 };
             let mut permissions = std::fs::metadata(&target)
