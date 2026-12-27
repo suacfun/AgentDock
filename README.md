@@ -14,7 +14,7 @@ An open-source, local-first desktop manager for AI Agent Skills, MCP servers, co
 
 ![AgentDock multi-agent tasks](docs/assets/agentdock-tasks.png)
 
-> **Status: v0.1.0 development candidate.** AgentDock is not yet published as a public release. `AgentDock` is also a working name with known naming conflicts; see [Name and release gates](#name-and-release-gates). No account, cloud service, telemetry, or paid API is required.
+> **Status: v0.1.0 release candidate.** The initial GitHub pre-release is [v0.1.0-rc.1](https://github.com/suacfun/AgentDock/releases/tag/v0.1.0-rc.1). `AgentDock` is a working name with known naming conflicts; see [Name and release gates](#name-and-release-gates). The build is unsigned and no license file has been published yet. No account, cloud service, telemetry, or paid API is required.
 
 ## Why AgentDock
 
@@ -79,7 +79,9 @@ Run on Windows 11 x64 with Node 22.14.0, pnpm 10.23.0, Rust 1.101.0, WebView2, a
 
 ## Download / install
 
-No public GitHub Release has been published yet. The candidate artifacts built from this tree are:
+The initial GitHub pre-release is [v0.1.0-rc.1](https://github.com/suacfun/AgentDock/releases/tag/v0.1.0-rc.1). It provides the Windows x64 NSIS installer, the Windows CLI, and `SHA256SUMS.txt`.
+
+The candidate artifacts built from this tree are also kept locally:
 
 - Release candidate folder: `artifacts/v0.1.0-candidate/` (installer, CLI, README, `SHA256SUMS.txt`)
 - Windows NSIS installer: `artifacts/v0.1.0-candidate/AgentDock_0.1.0_x64-setup.exe`
@@ -204,7 +206,7 @@ pnpm dev
 
 ## Name and release gates
 
-`AgentDock` is **not a clear public name**. On 2026-12-27, GitHub already had multiple repositories named AgentDock, including active `uvwt/agentdock` and `AgentDock/AgentDock`; npm and PyPI also have `agentdock` packages. The owner must choose a new name or obtain clearance before publishing package names, domains, installers, or a GitHub Release. This repository keeps the working name because the specification requested it.
+`AgentDock` is **not a clear public name**. On 2026-12-27, GitHub already had multiple repositories named AgentDock, including active `uvwt/agentdock` and `AgentDock/AgentDock`; npm and PyPI also have `agentdock` packages. The owner explicitly requested this initial GitHub pre-release and Windows installer under the working name. Renaming or clearance remains a gate before publishing package names, domains, or later releases under the same name.
 
 License: proposed **Apache-2.0**, pending explicit owner confirmation. No `LICENSE` file is published yet. Do not treat dependency licenses or this README as a final license grant.
 

@@ -14,7 +14,7 @@
 
 ![AgentDock 多智能体任务](docs/assets/agentdock-tasks.png)
 
-> **状态：v0.1.0 开发候选版。** AgentDock 尚未公开发布。`AgentDock` 也是暂定名称，已存在明显命名冲突；详见[名称与发布门槛](#名称与发布门槛)。不需要账号、云服务、遥测或收费 API。
+> **状态：v0.1.0 发布候选版。** 首个 GitHub 预发布版本： [v0.1.0-rc.1](https://github.com/suacfun/AgentDock/releases/tag/v0.1.0-rc.1)。`AgentDock` 是暂定名称，已存在明显命名冲突；详见[名称与发布门槛](#名称与发布门槛)。当前构建未签名，且尚未发布 LICENSE 文件。不需要账号、云服务、遥测或收费 API。
 
 ## 为什么需要 AgentDock
 
@@ -79,7 +79,9 @@ Codex、Claude Code、Cursor 等 AI Agent 各自维护配置、Skills 目录与 
 
 ## 下载 / 安装
 
-尚未发布公开 GitHub Release。由本代码树生成的候选产物位于：
+首个 GitHub 预发布版本为 [v0.1.0-rc.1](https://github.com/suacfun/AgentDock/releases/tag/v0.1.0-rc.1)，提供 Windows x64 NSIS 安装包、Windows CLI 和 `SHA256SUMS.txt`。
+
+由本代码树生成的候选产物也保留在本地：
 
 - 候选发布目录：`artifacts/v0.1.0-candidate/`（安装包、CLI、README、`SHA256SUMS.txt`）
 - Windows NSIS 安装包：`artifacts/v0.1.0-candidate/AgentDock_0.1.0_x64-setup.exe`
@@ -204,7 +206,7 @@ pnpm dev
 
 ## 名称与发布门槛
 
-`AgentDock` **不是无冲突的公开名称**。2026-12-27 检索时，GitHub 上已存在多个同名仓库，包括活跃的 `uvwt/agentdock` 与 `AgentDock/AgentDock`；npm 和 PyPI 也有 `agentdock` 包。发布任何包名、域名、安装包或 GitHub Release 之前，项目所有者必须先改名或确认商标/名称可用。本仓库按规格要求暂时保留工作名称。
+`AgentDock` **不是无冲突的公开名称**。2026-12-27 检索时，GitHub 上已存在多个同名仓库，包括活跃的 `uvwt/agentdock` 与 `AgentDock/AgentDock`；npm 和 PyPI 也有 `agentdock` 包。项目所有者已明确要求以当前工作名称创建这次首个 GitHub 预发布版本和 Windows 安装包。后续以同名发布包名、域名或新版本前，仍需先改名或确认名称可用。
 
 许可证：计划采用 **Apache-2.0**，尚待所有者明确确认。尚未发布 `LICENSE` 文件。不要把依赖许可证或本 README 当作最终许可证授予。
 
