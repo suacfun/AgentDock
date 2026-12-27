@@ -39,12 +39,16 @@ fn detection_uses_injected_home_and_does_not_require_cli() {
             .iter()
             .any(|line| line.contains("config.toml"))
     );
+    let injected_home = home.to_string_lossy();
     assert!(
         codex
             .detection
             .evidence
             .iter()
-            .all(|line| !line.contains("\\Users\\"))
+            .filter(|line| line.contains("config"))
+            .all(|line| line.contains(injected_home.as_ref())),
+        "config evidence must come from the injected home: {:?}",
+        codex.detection.evidence
     );
 }
 
