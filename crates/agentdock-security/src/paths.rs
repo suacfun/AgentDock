@@ -46,6 +46,12 @@ pub fn safe_relative_any(relative: &str) -> Result<PathBuf> {
         return Err(AgentDockError::Security("empty or NUL relative path".into()));
     }
     let normalized = relative.replace('\\', "/");
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Err(AgentDockError::Security(format!(
+            "absolute paths are not allowed: {relative}"
+        )));
+    }
     safe_relative(&normalized)
 }
 
@@ -114,6 +120,7 @@ mod tests {
             "..",
             "/etc/passwd",
             "C:\\Windows\\win.ini",
+            "C:relative",
             "a\\..\\b",
         ] {
             assert!(safe_relative_any(value).is_err(), "should reject {value}");
