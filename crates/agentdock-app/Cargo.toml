@@ -1,0 +1,22 @@
+[package]
+name = "agentdock-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+agentdock-adapters.workspace = true
+agentdock-backup.workspace = true
+agentdock-core.workspace = true
+agentdock-mcp.workspace = true
+agentdock-skills.workspace = true
+agentdock-storage.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

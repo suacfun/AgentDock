@@ -1,0 +1,47 @@
+name: Agent adapter request
+description: Request or contribute support for another AI Agent / IDE.
+title: "[Adapter]: "
+labels: ["adapter", "needs verification"]
+body:
+  - type: input
+    id: agent
+    attributes:
+      label: Agent / tool name and version
+      placeholder: "Example: Gemini CLI 0.x"
+    validations:
+      required: true
+  - type: input
+    id: docs
+    attributes:
+      label: Official documentation URL(s)
+      description: Link to official docs for CLI install, Skills, and MCP configuration.
+    validations:
+      required: true
+  - type: textarea
+    id: paths
+    attributes:
+      label: Verified paths and configuration format
+      description: Include user vs project scope, Windows/macOS/Linux differences, and MCP transport support. Mark anything unverified.
+    validations:
+      required: true
+  - type: textarea
+    id: capabilities
+    attributes:
+      label: Capabilities
+      description: Global/project Skills, stdio/HTTP/SSE MCP, native disable, plugin skills, config editing.
+    validations:
+      required: true
+  - type: textarea
+    id: fixtures
+    attributes:
+      label: Fixtures / tests you can contribute
+      description: Synthetic directory/config trees only; remove real credentials and paths.
+  - type: checkboxes
+    id: verification
+    attributes:
+      label: Verification
+      options:
+        - label: I checked the linked documentation and will mark unverified paths clearly.
+          required: true
+        - label: I did not include real user configuration or secrets.
+          required: true

@@ -1,0 +1,64 @@
+name: Bug report
+description: Report a reproducible defect in AgentDock.
+title: "[Bug]: "
+labels: ["bug", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Remove credentials, tokens, and private paths from logs/config before posting. For security vulnerabilities, use private vulnerability reporting instead of a public issue.
+  - type: input
+    id: version
+    attributes:
+      label: AgentDock version / commit
+      placeholder: "0.1.0 or commit SHA"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS 14+
+        - Ubuntu / Debian
+        - Fedora
+        - Other Linux
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use synthetic/temporary paths if possible.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior and error code
+      description: Include the exact error code/message shown by AgentDock.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Relevant environment
+      description: OS build, WebView2/WebKit version, Node/Rust versions if building, selected workspace type.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted logs / diagnostics
+      description: Never paste API keys, tokens, cookies, passwords, or private credentials.
+      render: text

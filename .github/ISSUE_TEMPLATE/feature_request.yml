@@ -1,0 +1,47 @@
+name: Feature request
+description: Propose a concrete capability or UX improvement.
+title: "[Feature]: "
+labels: ["enhancement", "needs triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to accomplish, and what is difficult today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the real backend/UX behavior, not a mock or marketing page.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Agents / adapters
+        - Skills
+        - MCP
+        - Transactions / backups
+        - Security scanning
+        - Diagnostics / workspaces
+        - CLI
+        - UI / accessibility
+        - Documentation
+        - Other
+  - type: checkboxes
+    id: principles
+    attributes:
+      label: Product principles
+      options:
+        - label: This request can be implemented without fake data, fake progress, or unbacked file edits.
+          required: true
+        - label: This request does not require automatic execution of third-party Skill scripts or upload of user data by default.
+          required: true

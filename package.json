@@ -1,0 +1,19 @@
+{
+  "name": "agentdock",
+  "version": "0.1.0",
+  "private": true,
+  "description": "One dock for all your AI agents.",
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@10.23.0",
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @agentdock/desktop tauri:dev",
+    "build": "pnpm --filter @agentdock/desktop build",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "lint": "pnpm -r --if-present lint",
+    "test": "pnpm -r --if-present test",
+    "tauri": "pnpm --filter @agentdock/desktop tauri"
+  }
+}

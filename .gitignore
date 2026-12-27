@@ -1,0 +1,36 @@
+# Dependencies and build output
+node_modules/
+dist/
+target/
+**/target/
+.pnpm-store/
+
+# Tauri / Vite
+apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/target/
+*.log
+
+# Local runtime data and secrets
+.agentdock/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# Test artifacts
+coverage/
+playwright-report/
+test-results/
+
+# Locally built release candidates
+/artifacts/

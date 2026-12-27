@@ -1,0 +1,11 @@
+{
+  "app": {
+    "appDirectoriesOverride": {
+      "config": "./app-data/config",
+      "data": "./app-data/data",
+      "localData": "./app-data/local-data",
+      "cache": "./app-data/cache",
+      "log": "./app-data/logs"
+    }
+  }
+}

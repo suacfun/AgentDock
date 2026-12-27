@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Minimal capability for the AgentDock main window. No shell, filesystem, HTTP, or process plugins are enabled.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

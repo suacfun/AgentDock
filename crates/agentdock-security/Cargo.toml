@@ -1,0 +1,18 @@
+[package]
+name = "agentdock-security"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+agentdock-core.workspace = true
+chrono.workspace = true
+regex.workspace = true
+serde.workspace = true
+walkdir.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

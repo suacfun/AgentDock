@@ -1,0 +1,25 @@
+[package]
+name = "agentdock-skills"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+agentdock-adapters.workspace = true
+agentdock-backup.workspace = true
+agentdock-core.workspace = true
+agentdock-security.workspace = true
+agentdock-storage.workspace = true
+chrono.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+uuid.workspace = true
+walkdir.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
