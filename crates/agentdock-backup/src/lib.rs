@@ -843,25 +843,23 @@ mod tests {
         let (tmp, _backups, engine) = setup();
         let first = tmp.path().join("first.txt");
         let blocker = tmp.path().join("blocker");
-        std::fs::create_dir_all(&blocker).expect("blocker directory");
         let second = blocker.join("child.txt");
         let first_change = plan_file_write(&first, b"created".to_vec(), false).expect("plan 1");
-        // plan_file_write succeeds because the parent exists and the target does
-        // not. Replacing the parent directory with a file after planning makes
-        // the second commit fail while the first file has already been created.
-        let second_change = plan_file_write(&second, b"child".to_vec(), false).expect("plan 2");
-        std::fs::remove_dir(&blocker).expect("remove blocker directory");
-        std::fs::write(&blocker, b"i am a file").expect("blocker");
+        // Planning all three changes succeeds while the parent does not exist.
+        // Committing the blocker file before the nested child makes the child
+        // create fail after two earlier files have already been written.
+        let blocker_change = plan_file_write(&blocker, b"i am a file".to_vec(), false).expect("plan 2");
+        let second_change = plan_file_write(&second, b"child".to_vec(), false).expect("plan 3");
         let plan = OperationPlan::new(
             PlanKind::Generic,
             "partial failure",
             vec![],
-            vec![first_change, second_change],
+            vec![first_change, blocker_change, second_change],
         );
         let result = engine.execute(&plan, None);
         assert!(matches!(result, Err(AgentDockError::TransactionRolledBack(_))));
         assert!(!first.exists(), "earlier created file must be rolled back");
-        assert_eq!(std::fs::read(&blocker).expect("read"), b"i am a file");
+        assert!(!blocker.exists(), "blocking file must be rolled back");
     }
 
     #[test]
