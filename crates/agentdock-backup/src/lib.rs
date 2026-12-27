@@ -843,12 +843,15 @@ mod tests {
         let (tmp, _backups, engine) = setup();
         let first = tmp.path().join("first.txt");
         let blocker = tmp.path().join("blocker");
-        std::fs::write(&blocker, b"i am a file").expect("blocker");
+        std::fs::create_dir_all(&blocker).expect("blocker directory");
         let second = blocker.join("child.txt");
         let first_change = plan_file_write(&first, b"created".to_vec(), false).expect("plan 1");
-        // plan_file_write succeeds because the target does not exist yet; commit
-        // will fail when the parent path turns out to be a file.
+        // plan_file_write succeeds because the parent exists and the target does
+        // not. Replacing the parent directory with a file after planning makes
+        // the second commit fail while the first file has already been created.
         let second_change = plan_file_write(&second, b"child".to_vec(), false).expect("plan 2");
+        std::fs::remove_dir(&blocker).expect("remove blocker directory");
+        std::fs::write(&blocker, b"i am a file").expect("blocker");
         let plan = OperationPlan::new(
             PlanKind::Generic,
             "partial failure",
