@@ -1449,27 +1449,41 @@ a:hover {
   margin-top: 10px;
 }
 
-.planned-card {
-  max-width: 780px;
-}
-
-.planned-icon {
-  width: 42px;
-  height: 42px;
-  border-radius: 9px;
-  display: inline-flex;
+.path-field {
+  display: flex;
+  gap: 6px;
   align-items: center;
-  justify-content: center;
-  background: var(--accent-soft);
-  color: var(--accent-2);
-  margin-bottom: 12px;
 }
 
-.planned-list {
-  margin: 10px 0 0;
-  padding-left: 18px;
-  color: var(--muted);
-  line-height: 1.7;
+.path-field > .input {
+  min-width: 0;
+  flex: 1;
+}
+
+.copy-search {
+  max-width: 360px;
+}
+
+.copy-table td:first-child {
+  max-width: 270px;
+  overflow-wrap: anywhere;
+}
+
+.copy-detail {
+  padding: 6px;
+  min-width: 0;
+}
+
+.copy-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 270px;
+  overflow: auto;
+}
+
+.copy-files li {
+  padding: 4px;
 }
 
 .feature-list {
@@ -1648,4 +1662,49 @@ a:hover {
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+.task-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+}
+
+.task-history .task-output {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 320px;
+  overflow: auto;
+  margin-bottom: 0;
+}
+
+.report-export summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.report-export .report-text {
+  width: 100%;
+  min-height: 10rem;
+  margin: 8px 0;
+  resize: vertical;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow: auto;
+}
+
+.task-history .list-row .grow,
+.task-history .info-box,
+.task-history .row,
+.task-history details {
+  min-width: 0;
+}
+
+.task-history .list-row-title {
+  max-height: 3em;
+  overflow: hidden;
+}
+
+.modal-body .info-box {
+  overflow-wrap: anywhere;
 }

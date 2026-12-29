@@ -21,7 +21,10 @@ use agentdock_storage::Database;
 use chrono::Utc;
 
 use crate::diagnostics::run_diagnostics;
-use crate::tasks::{StartTaskRunRequest, TaskAgentInfo, TaskAgentRuntime, TaskRunState, TaskService};
+use crate::manager::{self, ManagerPlan, ManagerPlanRequest, ManagerProviderInfo};
+use crate::tasks::{
+    StartTaskRunRequest, TaskAgentInfo, TaskAgentRuntime, TaskRunState, TaskRunSummary, TaskService,
+};
 
 fn is_cursor_agent_program(path: &Path) -> bool {
     path.file_stem()
@@ -163,10 +166,9 @@ impl AgentDock {
         let registry = self.registry()?;
         let mut agents = Vec::new();
         for adapter in registry.adapters() {
-            let detection = adapter.detect()?;
+            let detected_cli = adapter.cli_path();
             let (cli_path, reason_code) = if adapter.id() == "cursor" {
-                let candidate = detection
-                    .cli_path
+                let candidate = detected_cli
                     .as_ref()
                     .filter(|path| is_cursor_agent_program(path))
                     .cloned()
@@ -176,8 +178,8 @@ impl AgentDock {
                 } else {
                     (None, Some("cursorAgentMissing".to_string()))
                 }
-            } else if detection.cli_path.is_some() {
-                (detection.cli_path.clone(), None)
+            } else if detected_cli.is_some() {
+                (detected_cli, None)
             } else {
                 (None, Some("cliMissing".to_string()))
             };
@@ -193,6 +195,14 @@ impl AgentDock {
     }
 
     pub fn start_task_run(&self, request: StartTaskRunRequest) -> Result<TaskRunState> {
+        self.start_task_run_with_timeout(request, None)
+    }
+
+    pub fn start_task_run_with_timeout(
+        &self,
+        request: StartTaskRunRequest,
+        timeout_secs: Option<u64>,
+    ) -> Result<TaskRunState> {
         let agents = self.task_agents()?;
         let mut runtimes = BTreeMap::new();
         for agent in agents {
@@ -211,7 +221,7 @@ impl AgentDock {
                 },
             );
         }
-        self.inner.tasks.start_run(request, &runtimes)
+        self.inner.tasks.start_run(request, &runtimes, timeout_secs)
     }
 
     pub fn task_run(&self, run_id: &str) -> Result<TaskRunState> {
@@ -220,6 +230,33 @@ impl AgentDock {
 
     pub fn task_runs(&self) -> Vec<TaskRunState> {
         self.inner.tasks.list_runs()
+    }
+
+    pub fn task_run_summaries(&self) -> Vec<TaskRunSummary> {
+        self.inner.tasks.summaries()
+    }
+
+    pub fn cancel_task(&self, run_id: &str, task_id: Option<&str>) -> Result<()> {
+        self.inner.tasks.cancel(run_id, task_id)
+    }
+
+    pub fn clear_finished_tasks(&self) -> usize {
+        self.inner.tasks.clear_finished()
+    }
+
+    pub fn shutdown_tasks(&self) {
+        self.inner.tasks.shutdown()
+    }
+
+    pub fn manager_providers(&self) -> Vec<ManagerProviderInfo> {
+        manager::manager_providers(&self.inner.env)
+    }
+
+    /// Ask a configured API provider to analyze a goal and propose agent tasks.
+    /// The optional API key is used only for this request and is never stored.
+    pub fn plan_manager_tasks(&self, request: ManagerPlanRequest) -> Result<ManagerPlan> {
+        let agents = self.task_agents()?;
+        manager::plan_tasks(request, &agents, &self.inner.env)
     }
 
     pub fn environment(&self) -> &AdapterEnvironment {
@@ -645,6 +682,17 @@ impl AgentDock {
         self.inner
             .skills
             .scan_all_skills(&registry, workspace_buf.as_deref())
+    }
+
+    pub fn check_skill_copies(
+        &self,
+        workspace: Option<&Path>,
+        source: Option<&Path>,
+    ) -> Result<agentdock_skills::updates::CopyReport> {
+        let workspace = self.effective_workspace(workspace);
+        self.inner
+            .skills
+            .check_copies(self.registry()?.as_ref(), workspace.as_deref(), source)
     }
 
     pub fn list_skill_summaries(

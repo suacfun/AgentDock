@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -244,11 +245,39 @@ fn optional_string(value: Option<&Value>, field: &str, warnings: &mut Vec<String
     }
 }
 
+/// Includes Windows junctions and other reparse points.
+pub fn is_link(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // Windows junctions may redirect a scan without reporting a symlink.
+        if metadata.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    metadata.file_type().is_symlink()
+}
+
+fn read_bounded(path: &Path, size: u64) -> Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(size as usize);
+    std::fs::File::open(path)
+        .and_then(|file| file.take(size + 1).read_to_end(&mut bytes))
+        .map_err(|e| AgentDockError::io_path("read", path, e))?;
+    if bytes.len() as u64 != size {
+        return Err(AgentDockError::Conflict(format!(
+            "{} changed size during inspection",
+            path.display()
+        )));
+    }
+    Ok(bytes)
+}
+
 /// Read and parse `<directory>/SKILL.md`.
 pub fn parse_skill_dir(directory: &Path) -> Result<ParsedSkill> {
     let skill_md = directory.join("SKILL.md");
-    let metadata = std::fs::metadata(&skill_md).map_err(|e| AgentDockError::io_path("read", &skill_md, e))?;
-    if !metadata.is_file() {
+    let metadata =
+        std::fs::symlink_metadata(&skill_md).map_err(|e| AgentDockError::io_path("read", &skill_md, e))?;
+    if !metadata.is_file() || is_link(&metadata) {
         return Err(AgentDockError::InvalidInput(format!(
             "{} is not a regular file",
             skill_md.display()
@@ -260,8 +289,8 @@ pub fn parse_skill_dir(directory: &Path) -> Result<ParsedSkill> {
             skill_md.display()
         )));
     }
-    let content =
-        std::fs::read_to_string(&skill_md).map_err(|e| AgentDockError::io_path("read", &skill_md, e))?;
+    let content = String::from_utf8(read_bounded(&skill_md, metadata.len())?)
+        .map_err(|_| AgentDockError::InvalidInput(format!("{} is not valid UTF-8", skill_md.display())))?;
     let folder_name = directory
         .file_name()
         .and_then(|name| name.to_str())
@@ -283,7 +312,7 @@ pub struct DirectoryDigest {
 pub fn digest_skill_directory(directory: &Path) -> Result<DirectoryDigest> {
     let metadata =
         std::fs::symlink_metadata(directory).map_err(|e| AgentDockError::io_path("inspect", directory, e))?;
-    if !metadata.is_dir() {
+    if !metadata.is_dir() || is_link(&metadata) {
         return Err(AgentDockError::InvalidInput(format!(
             "{} is not a skill directory",
             directory.display()
@@ -293,7 +322,7 @@ pub fn digest_skill_directory(directory: &Path) -> Result<DirectoryDigest> {
     let mut file_paths = Vec::new();
     for entry in WalkDir::new(directory)
         .follow_links(false)
-        .max_depth(64)
+        .max_depth(65)
         .into_iter()
         .filter_entry(|entry| !is_ignored_name(entry.file_name().to_string_lossy().as_ref()))
     {
@@ -302,25 +331,41 @@ pub fn digest_skill_directory(directory: &Path) -> Result<DirectoryDigest> {
             message: e.to_string(),
         })?;
         let file_type = entry.file_type();
-        if file_type.is_symlink() {
+        if entry.depth() > 64 {
+            return Err(AgentDockError::Security(
+                "skill exceeds the scan depth limit of 64".into(),
+            ));
+        }
+        #[cfg(windows)]
+        let linked = is_link(
+            &std::fs::symlink_metadata(entry.path())
+                .map_err(|e| AgentDockError::io_path("inspect", entry.path(), e))?,
+        );
+        #[cfg(not(windows))]
+        let linked = file_type.is_symlink();
+        if linked {
             return Err(AgentDockError::Security(format!(
                 "symbolic link inside a skill is not allowed: {}",
                 entry.path().display()
             )));
         }
-        if !file_type.is_file() {
+        if file_type.is_dir() {
             continue;
+        }
+        if !file_type.is_file() {
+            return Err(AgentDockError::Security(format!(
+                "unsupported file in skill: {}",
+                entry.path().display()
+            )));
+        }
+        if file_paths.len() == MAX_SKILL_FILES {
+            return Err(AgentDockError::Security(format!(
+                "skill exceeds {MAX_SKILL_FILES} files"
+            )));
         }
         file_paths.push(entry.path().to_path_buf());
     }
     file_paths.sort_by_key(|path| relative_unix(directory, path));
-
-    if file_paths.len() > MAX_SKILL_FILES {
-        return Err(AgentDockError::Security(format!(
-            "skill contains {} files; limit is {MAX_SKILL_FILES}",
-            file_paths.len()
-        )));
-    }
 
     let mut files = Vec::with_capacity(file_paths.len());
     let mut total_bytes = 0u64;
@@ -329,6 +374,12 @@ pub fn digest_skill_directory(directory: &Path) -> Result<DirectoryDigest> {
     for path in file_paths {
         let metadata =
             std::fs::symlink_metadata(&path).map_err(|e| AgentDockError::io_path("inspect", &path, e))?;
+        if !metadata.is_file() || is_link(&metadata) {
+            return Err(AgentDockError::Security(format!(
+                "unsafe file while hashing {}",
+                path.display()
+            )));
+        }
         if metadata.len() > MAX_SKILL_FILE_BYTES {
             return Err(AgentDockError::Security(format!(
                 "{} exceeds the 25 MiB per-file limit",
@@ -341,7 +392,7 @@ pub fn digest_skill_directory(directory: &Path) -> Result<DirectoryDigest> {
                 "skill exceeds the 200 MiB total size limit".into(),
             ));
         }
-        let bytes = std::fs::read(&path).map_err(|e| AgentDockError::io_path("read", &path, e))?;
+        let bytes = read_bounded(&path, metadata.len())?;
         let relative = relative_unix(directory, &path);
         let file_hash = sha256_hex(&bytes);
         // Stable tree digest: path, NUL, length, file bytes.

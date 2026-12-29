@@ -13,7 +13,7 @@ chrono.workspace = true
 directories.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-wait-timeout.workspace = true
+process-wrap.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

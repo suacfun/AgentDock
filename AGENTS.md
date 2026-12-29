@@ -45,7 +45,7 @@ This file is the operating contract for every contributor and coding agent worki
 ## Code layout
 
 - `crates/agentdock-core`: shared models, errors, adapter trait, paths, skill metadata parsing.
-- `crates/agentdock-adapters`: Codex, Claude Code, and Cursor adapters plus format conversion.
+- `crates/agentdock-adapters`: Codex, Claude Code, Cursor, Gemini CLI, and OpenCode adapters plus format conversion.
 - `crates/agentdock-security`: path validation, safe archive extraction, static scanning rules.
 - `crates/agentdock-config`: JSONC/TOML reading and minimal edits with format preservation.
 - `crates/agentdock-storage`: SQLite schema, migrations, repositories, operation history.

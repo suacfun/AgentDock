@@ -36,6 +36,9 @@ pub trait AgentAdapter: Send + Sync {
 
     fn display_name(&self) -> &str;
 
+    /// Resolve the configured CLI without launching it or reading agent configuration.
+    fn cli_path(&self) -> Option<PathBuf>;
+
     fn detect(&self) -> Result<AgentDetection>;
 
     fn capabilities(&self) -> AgentCapabilities;

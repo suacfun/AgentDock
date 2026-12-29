@@ -5,6 +5,12 @@ use std::time::{Duration, Instant};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--child") {
+        fs::write("child.started", "started").expect("write child marker");
+        thread::sleep(Duration::from_millis(1600));
+        fs::write("child.escaped", "finished").expect("write child marker");
+        return;
+    }
     if args.iter().any(|arg| arg == "--version") {
         println!("claude 2.1.0-fixture");
         return;
@@ -15,6 +21,26 @@ fn main() {
     }
 
     let prompt = args.last().cloned().unwrap_or_default();
+    if prompt.contains("FIXTURE_TREE") {
+        let status = std::process::Command::new(std::env::current_exe().expect("fixture binary"))
+            .arg("--child")
+            .status()
+            .expect("start child");
+        println!("child status: {status}");
+        return;
+    }
+    if prompt.contains("FIXTURE_SLEEP") {
+        println!("fixture waiting");
+        thread::sleep(Duration::from_secs(20));
+    }
+    if prompt.contains("FIXTURE_OUTPUT") {
+        eprintln!("AUTHORIZATION: Bearer test-do-not-display");
+        println!("中文输出");
+        for _ in 0..160 {
+            println!("{}", "f".repeat(1024));
+        }
+        return;
+    }
     let barrier_dir = prompt
         .lines()
         .find_map(|line| line.strip_prefix("Fixture barrier directory: ").map(str::trim));

@@ -24,7 +24,7 @@ fn detection_uses_injected_home_and_does_not_require_cli() {
     std::fs::write(home.join(".codex").join("config.toml"), "model = \"test\"\n").expect("config");
 
     let agents = app.detect_agents(None).expect("detect");
-    assert_eq!(agents.len(), 3);
+    assert_eq!(agents.len(), 5);
     let codex = agents
         .iter()
         .find(|agent| agent.detection.agent_id == "codex")

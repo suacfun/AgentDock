@@ -112,7 +112,7 @@ Verification: documents written; live GitHub API data captured 2026-12-27; depen
 ## Phase 9 — release
 
 - [~] GitHub Actions CI for Windows/macOS/Linux is configured; it has not been executed in this local session.
-- [x] `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --all-targets` (60 tests), `pnpm typecheck`, `pnpm lint`, `pnpm test` (10 tests), `pnpm build`, Tauri build.
+- [x] `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --all-targets` (84 tests), `pnpm typecheck`, `pnpm lint`, `pnpm test` (27 tests across 8 files), `pnpm build`, Tauri build.
 - [x] Chinese UI localization pass: navigation, page headings, buttons, statuses, enum labels, known adapter notes/evidence, plan/operation summaries, diagnostics hints; English resource pack remains available through Settings → Language. Live in-app switch Chinese → English → Chinese verified.
 - [~] Windows NSIS installer, release CLI, and SHA-256 checksums are built locally; macOS/Linux installers are not built in this session.
 - [x] Unsigned/code-signing status stated truthfully in README and artifact README.
@@ -120,15 +120,29 @@ Verification: documents written; live GitHub API data captured 2026-12-27; depen
 - [~] `pnpm audit --prod --audit-level high` reports no known vulnerabilities; `cargo audit` (0.23.0, 519 crate deps) reports no vulnerabilities but 2 unmaintained-dependency warnings (`chrono` RUSTSEC-2026-0543, `unsafe-libyaml` RUSTSEC-2024-0449); an automated repository secret scan is not run.
 - [x] Candidate release notes and owner name/license checklist. No automatic release, tag, or push.
 
+## Unreleased maintenance pass — 2026-12-29
+
+- [x] Native file/folder/ZIP picker integration for Settings, Skill import, and local update comparison.
+- [x] Read-only Skill copy verification: compare managed installations with the content-addressed library and an optional local candidate, including added/changed/removed file previews and explicit unsafe/missing/unverified states.
+- [x] Multi-agent task hardening: process-tree tracking and kill-on-drop, single-task and run cancellation, per-task time limits, live progress summaries, clear-finished-runs, history search/status filters, and explicit workspace-write confirmation.
+- [x] Bounded line-buffered CLI output with credential/control-sequence redaction before UI/history exposure.
+- [x] Route-level lazy loading for desktop pages.
+- [x] Quick task templates for review/tests/docs combinations.
+- [x] Task run Markdown report preview, clipboard copy, and `.md` download.
+- [x] Gemini CLI and OpenCode adapters with Skills, MCP config read/write/validation, shared-root discovery, and task runner commands.
+- [x] Manager page + backend: OpenAI-compatible, Anthropic, and Gemini API provider selection; goal analysis into 1–8 tasks; plan review/editing; dispatch to local agents; live run monitoring; request-only API keys.
+- [x] Added frontend tests for task cancellation, timeout conversion, write confirmation, history clearing, report copying, templates, and manager planning/dispatch; Rust tests for copy verification, path safety, process cleanup, output redaction, new adapters, and all three API request shapes (local mock server).
+- [~] The Unreleased working-tree features are not part of the published `v0.1.0-rc.1` tag or installer yet.
+
 ## Explicit known gaps
 
 - Product name `AgentDock` conflicts with existing GitHub projects and npm/PyPI packages; rename or clearance is a release gate. No LICENSE file is published pending owner confirmation.
-- No automatic updates, marketplace/registry, Skill update comparison, lock file, backup encryption, or code signing.
-- Updates remains an explicit not-implemented page. Discover is implemented as GitHub repository keyword search.
-- Multi-agent run history is in memory for the current app session; persistence and cancellation are not implemented.
-- The task runner supports local Codex, Claude Code, and cursor-agent CLIs. This host only has Claude Code CLI; Codex and cursor-agent runner paths were covered by fixtures but not live-invoked.
+- No automatic upstream updates, marketplace/registry, Skill lock file, backup encryption, or code signing. Local read-only Skill copy verification and comparison exist.
+- The Updates page verifies and compares local managed copies against the content-addressed library and an optional local candidate; it does not fetch or apply upstream updates. Discover is implemented as GitHub repository keyword search.
+- Multi-agent run history is in memory for the current app session; persistence is not implemented. Task cancellation, per-task time limits, and clearing finished runs are implemented.
+- The task runner supports local Codex, Claude Code, cursor-agent, Gemini CLI, and OpenCode CLIs. This host only has Claude Code CLI; the other runner paths are covered by fixtures/unit tests but not live-invoked.
 - No macOS/Linux native runtime verification in this session; only Windows 11 was exercised.
-- Vite reports the main production chunk at ~729 kB (218 kB gzip); route-level code splitting is a follow-up, not a functional error.
+- Route-level lazy loading is implemented; review the latest production chunk sizes in the final build output.
 - CI workflows and tag-based release automation are checked in as configuration, not as evidence of a remote run.
 - Backend free-form errors/warnings and static security rule explanations remain in their source language; structured UI labels, enum values, known adapter text, plan/operation summaries, and diagnostics hints are localized.
 

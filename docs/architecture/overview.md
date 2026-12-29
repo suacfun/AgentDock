@@ -26,7 +26,7 @@ Tauri host (apps/desktop/src-tauri) ────── agentdock CLI
 | Crate | Responsibility | Must not do |
 | --- | --- | --- |
 | `agentdock-core` | Domain models, error codes, `AgentAdapter` contract, data paths, skill metadata parser, hash utilities | Depend on Tauri, React, or concrete adapters |
-| `agentdock-adapters` | Codex, Claude Code, Cursor detection, locations, capability declarations, config read/write format conversion | Invent unverified paths; write global SQLite tables |
+| `agentdock-adapters` | Codex, Claude Code, Cursor, Gemini CLI, and OpenCode detection, locations, capability declarations, config read/write format conversion | Invent unverified paths; write global SQLite tables |
 | `agentdock-security` | Safe path checks, ZIP path/size/symlink checks, static scanning rules and reports | Execute bundled scripts or claim a safety guarantee |
 | `agentdock-config` | Read and minimally modify JSON/JSONC/TOML, diff and redaction helpers | Perform unbacked writes; own business plans |
 | `agentdock-storage` | SQLite migrations, agents/skills/MCP/backups/settings/operation history | Store raw credentials |

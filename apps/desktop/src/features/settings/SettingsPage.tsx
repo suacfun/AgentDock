@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { PathPicker } from "../../components/PathPicker";
 import { useForm } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { Save } from "lucide-react";
@@ -28,7 +29,7 @@ interface FormValues {
   workspace: string;
   networkTimeoutSecs: string;
   mcpTestTimeoutSecs: string;
-  paths: Record<"codex" | "claude-code" | "cursor", PathForm>;
+  paths: Record<string, PathForm>;
 }
 
 const settingsSchema = z.object({
@@ -51,12 +52,18 @@ const agents = [
   { id: "codex", label: "OpenAI Codex" },
   { id: "claude-code", label: "Claude Code" },
   { id: "cursor", label: "Cursor" },
+  { id: "gemini-cli", label: "Gemini CLI" },
+  { id: "opencode", label: "OpenCode" },
 ] as const;
 
 const emptyPath: PathForm = { configPath: "", skillsPath: "", cliPath: "" };
 
+function emptyAgentPaths(): Record<string, PathForm> {
+  return Object.fromEntries(agents.map((agent) => [agent.id, { ...emptyPath }]));
+}
+
 function toFormValues(settings: AppSettings): FormValues {
-  const paths = { codex: { ...emptyPath }, "claude-code": { ...emptyPath }, cursor: { ...emptyPath } };
+  const paths = emptyAgentPaths();
   for (const agent of agents) {
     const custom = settings.customAgentPaths[agent.id];
     if (custom) {
@@ -86,6 +93,7 @@ export function SettingsPage() {
   const setTask = useUiStore((state) => state.setTask);
   const {
     register,
+    setValue,
     handleSubmit,
     reset,
     setError,
@@ -97,7 +105,7 @@ export function SettingsPage() {
       workspace: "",
       networkTimeoutSecs: "45",
       mcpTestTimeoutSecs: "20",
-      paths: { codex: { ...emptyPath }, "claude-code": { ...emptyPath }, cursor: { ...emptyPath } },
+      paths: emptyAgentPaths(),
     },
   });
 
@@ -199,7 +207,11 @@ export function SettingsPage() {
           <div className="panel-body">
             <div className="field">
               <label className="label" htmlFor="settings-workspace">{t("settings.workspace")}</label>
-              <input id="settings-workspace" className="input mono" placeholder={t("settings.workspacePlaceholder")} {...register("workspace")} />
+              <div className="path-field">
+                <input id="settings-workspace" className="input mono" placeholder={t("settings.workspacePlaceholder")} {...register("workspace")} />
+                <PathPicker kind="folder" label={t("settings.workspace")} disabled={isSubmitting}
+                  onPick={(path) => setValue("workspace", path, { shouldDirty: true })} />
+              </div>
               <div className="field-hint">{t("settings.workspaceHint")}</div>
             </div>
           </div>
@@ -235,16 +247,28 @@ export function SettingsPage() {
                 </div>
                 <div className="field-row-3">
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="label">{t("settings.configPath")}</label>
-                    <input className="input mono" {...register(`paths.${agent.id}.configPath`)} placeholder={t("settings.absoluteHint")} />
+                    <label className="label" htmlFor={`paths.${agent.id}.configPath`}>{t("settings.configPath")}</label>
+                    <div className="path-field">
+                      <input id={`paths.${agent.id}.configPath`} className="input mono" {...register(`paths.${agent.id}.configPath`)} placeholder={t("settings.absoluteHint")} />
+                      <PathPicker kind="folder" label={agent.label + " · " + t("settings.configPath")} disabled={isSubmitting}
+                        onPick={(path) => setValue(`paths.${agent.id}.configPath`, path, { shouldDirty: true })} />
+                    </div>
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="label">{t("settings.skillsPath")}</label>
-                    <input className="input mono" {...register(`paths.${agent.id}.skillsPath`)} placeholder={t("settings.absoluteHint")} />
+                    <label className="label" htmlFor={`paths.${agent.id}.skillsPath`}>{t("settings.skillsPath")}</label>
+                    <div className="path-field">
+                      <input id={`paths.${agent.id}.skillsPath`} className="input mono" {...register(`paths.${agent.id}.skillsPath`)} placeholder={t("settings.absoluteHint")} />
+                      <PathPicker kind="folder" label={agent.label + " · " + t("settings.skillsPath")} disabled={isSubmitting}
+                        onPick={(path) => setValue(`paths.${agent.id}.skillsPath`, path, { shouldDirty: true })} />
+                    </div>
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="label">{t("settings.cliPath")}</label>
-                    <input className="input mono" {...register(`paths.${agent.id}.cliPath`)} placeholder={t("settings.absoluteHint")} />
+                    <label className="label" htmlFor={`paths.${agent.id}.cliPath`}>{t("settings.cliPath")}</label>
+                    <div className="path-field">
+                      <input id={`paths.${agent.id}.cliPath`} className="input mono" {...register(`paths.${agent.id}.cliPath`)} placeholder={t("settings.absoluteHint")} />
+                      <PathPicker kind="file" label={agent.label + " · " + t("settings.cliPath")} disabled={isSubmitting}
+                        onPick={(path) => setValue(`paths.${agent.id}.cliPath`, path, { shouldDirty: true })} />
+                    </div>
                   </div>
                 </div>
               </div>

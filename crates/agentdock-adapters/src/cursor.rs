@@ -292,13 +292,17 @@ impl AgentAdapter for CursorAdapter {
         "Cursor"
     }
 
-    fn detect(&self) -> Result<AgentDetection> {
-        let cli = if let Some(path) = &self.overrides.cli_path {
+    fn cli_path(&self) -> Option<PathBuf> {
+        if let Some(path) = &self.overrides.cli_path {
             resolve_executable(&path.to_string_lossy(), &self.env, Some(path))
         } else {
             resolve_executable("cursor-agent", &self.env, None)
                 .or_else(|| resolve_executable("cursor", &self.env, None))
-        };
+        }
+    }
+
+    fn detect(&self) -> Result<AgentDetection> {
+        let cli = self.cli_path();
         let version = cli
             .as_ref()
             .and_then(|path| probe_version(path, &["--version"], &self.env, 3));

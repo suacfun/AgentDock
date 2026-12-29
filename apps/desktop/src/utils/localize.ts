@@ -28,6 +28,10 @@ const CONFIG_NOTE_KEYS: Record<string, string> = {
   "Compatibility discovery root documented by Cursor": "backend.configNotes.compatibilityRoot",
   "Global Cursor mcp.json": "backend.configNotes.globalCursorMcp",
   "Project Cursor mcp.json": "backend.configNotes.projectCursorMcp",
+  "Gemini CLI user settings; top-level mcpServers": "backend.configNotes.geminiUserSettings",
+  "Gemini CLI project settings; top-level mcpServers": "backend.configNotes.geminiProjectSettings",
+  "OpenCode user config; V2 mcp.servers entries": "backend.configNotes.opencodeUserConfig",
+  "OpenCode project config; V2 mcp.servers entries": "backend.configNotes.opencodeProjectConfig",
 };
 
 const AGENT_MESSAGE_KEYS: Record<string, string> = {
@@ -38,6 +42,14 @@ const AGENT_MESSAGE_KEYS: Record<string, string> = {
   "Only Cursor configuration was found; no Cursor app or CLI evidence was detected.":
     "backend.agentMessages.cursorConfigOnly",
   "Cursor was not detected. Install it or set a custom CLI path.": "backend.agentMessages.cursorNotFound",
+  "Only Gemini CLI configuration was found; the CLI is not on PATH.":
+    "backend.agentMessages.geminiConfigOnly",
+  "Gemini CLI was not detected. Install the CLI or set a custom CLI path.":
+    "backend.agentMessages.geminiNotFound",
+  "Only OpenCode configuration was found; the CLI is not on PATH.":
+    "backend.agentMessages.opencodeConfigOnly",
+  "OpenCode was not detected. Install the CLI or set a custom CLI path.":
+    "backend.agentMessages.opencodeNotFound",
 };
 
 export function configNoteLabel(note: string, t: TFunction): string {
@@ -60,6 +72,12 @@ export function agentEvidenceLabel(line: string, t: TFunction): string {
   }
   if (line === "No 'cursor-agent' or 'cursor' CLI found on PATH") {
     return t("backend.agentEvidence.cursorCliNotFound");
+  }
+  if (line === "CLI 'gemini' was not found on PATH") {
+    return t("backend.agentEvidence.cliNotFound", { name: "gemini" });
+  }
+  if (line === "CLI 'opencode' was not found on PATH") {
+    return t("backend.agentEvidence.cliNotFound", { name: "opencode" });
   }
 
   const verified = /^(Source|Config paths) verified (\d{4}-\d{2}-\d{2}): (.+)$/.exec(line);

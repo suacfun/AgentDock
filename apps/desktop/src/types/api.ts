@@ -125,6 +125,38 @@ export interface ScanReport {
   blocked: boolean;
 }
 
+export type PickKind = "file" | "folder" | "zip";
+export type CopyStatus = "matches" | "modified" | "missing" | "unreadable" | "unsafe" | "unverified";
+
+export interface FileChanges {
+  added: number;
+  changed: number;
+  removed: number;
+  files: { path: string; kind: "added" | "changed" | "removed" }[];
+}
+
+export interface CopyCheck {
+  id: string;
+  name: string;
+  agentId: string;
+  scope: Scope;
+  target: string;
+  version: string | null;
+  installedAt: string | null;
+  recordedHash: string | null;
+  currentHash: string | null;
+  status: CopyStatus;
+  libraryStatus: CopyStatus;
+  localChanges: FileChanges | null;
+  candidateChanges: FileChanges | null;
+}
+
+export interface CopyReport {
+  checkedAt: string;
+  candidate: { name: string; version: string | null; contentHash: string } | null;
+  copies: CopyCheck[];
+}
+
 export interface SkillFileEntry {
   relativePath: string;
   size: number;
@@ -508,8 +540,8 @@ export interface StartTaskRunRequest {
   tasks: TaskDefinitionRequest[];
 }
 
-export type TaskStatus = "pending" | "running" | "completed" | "failed";
-export type TaskRunStatus = "running" | "completed" | "failed";
+export type TaskStatus = "pending" | "running" | "cancelling" | "cancelled" | "timedOut" | "completed" | "failed";
+export type TaskRunStatus = "running" | "cancelled" | "completed" | "failed";
 
 export interface TaskItemState {
   id: string;
@@ -517,7 +549,6 @@ export interface TaskItemState {
   domain: string;
   agentId: string;
   agentName: string;
-  prompt: string;
   status: TaskStatus;
   output: string;
   outputTruncated: boolean;
@@ -528,7 +559,20 @@ export interface TaskItemState {
   durationMs?: number | null;
 }
 
+export interface TaskRunSummary {
+  id: string;
+  goal: string;
+  status: TaskRunStatus;
+  revision: number;
+  createdAt: string;
+  finishedAt?: string | null;
+  taskCount: number;
+  finishedCount: number;
+}
+
 export interface TaskRunState {
+  revision: number;
+  timeoutSecs: number | null;
   id: string;
   goal: string;
   workspace: string;
@@ -537,4 +581,31 @@ export interface TaskRunState {
   createdAt: string;
   finishedAt?: string | null;
   tasks: TaskItemState[];
+}
+
+export type ManagerProviderId = "openai" | "anthropic" | "gemini";
+
+export interface ManagerProviderInfo {
+  id: ManagerProviderId;
+  label: string;
+  envKeys: string[];
+  defaultBaseUrl: string;
+  available: boolean;
+}
+
+export interface ManagerPlanRequest {
+  provider: ManagerProviderId;
+  model: string;
+  apiKey?: string | null;
+  baseUrl?: string | null;
+  goal: string;
+  workspace: string;
+  permissionMode: TaskPermissionMode;
+}
+
+export interface ManagerPlan {
+  summary: string;
+  provider: ManagerProviderId;
+  model: string;
+  tasks: TaskDefinitionRequest[];
 }

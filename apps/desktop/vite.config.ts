@@ -26,6 +26,16 @@ export default defineConfig({
   build: {
     target: "es2022",
     sourcemap: false,
+    // Keep the stable rendering runtime reusable across route and copy edits.
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "react-runtime", test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+          ],
+        },
+      },
+    },
   },
   test: {
     environment: "jsdom",

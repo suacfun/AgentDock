@@ -31,6 +31,8 @@ const agentOptions = [
   { id: "codex", label: "OpenAI Codex" },
   { id: "claude-code", label: "Claude Code" },
   { id: "cursor", label: "Cursor" },
+  { id: "gemini-cli", label: "Gemini CLI" },
+  { id: "opencode", label: "OpenCode" },
 ];
 
 function transportTone(transport: string) {

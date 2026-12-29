@@ -14,6 +14,7 @@ agentdock-mcp.workspace = true
 agentdock-skills.workspace = true
 agentdock-storage.workspace = true
 chrono.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true

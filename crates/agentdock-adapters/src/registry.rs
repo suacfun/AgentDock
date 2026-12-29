@@ -8,6 +8,8 @@ use crate::claude::ClaudeAdapter;
 use crate::codex::CodexAdapter;
 use crate::cursor::CursorAdapter;
 use crate::env::{AdapterEnvironment, AdapterOverrides};
+use crate::gemini::GeminiAdapter;
+use crate::opencode::OpenCodeAdapter;
 
 /// Ordered list of supported adapters. Order is stable for UI and CLI output.
 pub struct AgentRegistry {
@@ -22,6 +24,8 @@ impl AgentRegistry {
             Arc::new(CodexAdapter::new(env.clone(), overrides("codex"))),
             Arc::new(ClaudeAdapter::new(env.clone(), overrides("claude-code"))),
             Arc::new(CursorAdapter::new(env.clone(), overrides("cursor"))),
+            Arc::new(GeminiAdapter::new(env.clone(), overrides("gemini-cli"))),
+            Arc::new(OpenCodeAdapter::new(env.clone(), overrides("opencode"))),
         ];
         Self { env, adapters }
     }
@@ -55,6 +59,8 @@ fn adapter_static_id(adapter: &dyn agentdock_core::adapter::AgentAdapter) -> &'s
         "codex" => "codex",
         "claude-code" => "claude-code",
         "cursor" => "cursor",
+        "gemini-cli" => "gemini-cli",
+        "opencode" => "opencode",
         _ => "unknown",
     }
 }
@@ -64,10 +70,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_contains_three_adapters() {
+    fn registry_contains_supported_adapters() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let registry = AgentRegistry::new(AdapterEnvironment::with_home(tmp.path()), &BTreeMap::new());
-        assert_eq!(registry.ids(), vec!["codex", "claude-code", "cursor"]);
+        assert_eq!(
+            registry.ids(),
+            vec!["codex", "claude-code", "cursor", "gemini-cli", "opencode"]
+        );
         assert!(registry.get("missing").is_err());
     }
 }

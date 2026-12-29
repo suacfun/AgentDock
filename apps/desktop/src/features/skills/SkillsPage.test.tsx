@@ -102,5 +102,13 @@ describe("SkillsPage", () => {
     expect(await screen.findByText("demo-skill")).toBeInTheDocument();
     expect(screen.getByText("A harmless demo skill")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "生成安装计划" })).toBeEnabled();
+    await user.type(screen.getByLabelText("本地目录"), "-other");
+    expect(screen.getByRole("button", { name: "生成安装计划" })).toBeDisabled();
+    expect(screen.queryByText("demo-skill")).toBeNull();
+    const picker = vi.spyOn(api, "pickPath").mockResolvedValue("D:\\new folder");
+    await user.click(screen.getByRole("button", { name: "选择本地目录" }));
+    expect(picker).toHaveBeenCalledWith("folder");
+    expect(screen.getByLabelText("本地目录")).toHaveValue("D:\\new folder");
+    expect(inspect).toHaveBeenCalledOnce();
   });
 });

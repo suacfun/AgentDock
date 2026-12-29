@@ -369,3 +369,209 @@ fn local_install_supports_unicode_and_space_paths() {
             .is_file()
     );
 }
+
+fn install_for_check(
+    service: &SkillService,
+    registry: &AgentRegistry,
+    source: &std::path::Path,
+    workspace: Option<&std::path::Path>,
+) {
+    use agentdock_core::models::Scope;
+    let inspected = service
+        .inspect_source(SkillSourceInput::Local {
+            path: source.to_string_lossy().to_string(),
+        })
+        .unwrap();
+    let plan = service
+        .plan_install(
+            registry,
+            SkillInstallPlanRequest {
+                inspection_id: inspected.inspection_id,
+                candidate_ids: vec![inspected.candidates[0].id.clone()],
+                agent_ids: vec!["codex".into()],
+                scope: if workspace.is_some() {
+                    Scope::Project
+                } else {
+                    Scope::Global
+                },
+                workspace: workspace.map(std::path::Path::to_path_buf),
+                overwrite: false,
+            },
+        )
+        .unwrap()
+        .remove(0);
+    service.execute_install_plan(plan).unwrap();
+}
+
+#[test]
+fn check_copies_compares_verified_library_and_local_candidate_without_writes() {
+    use agentdock_skills::updates::CopyStatus;
+    let (tmp, service, registry, paths, db, _) = fixture();
+    let source = write_demo_skill(&tmp);
+    install_for_check(&service, &registry, &source, None);
+    let receipt = db.list_skill_installations().unwrap().remove(0);
+    let installed = &receipt.target_path;
+    let baseline = paths.library_skill_dir(receipt.content_hash.as_ref().unwrap());
+    let report = service.check_copies(&registry, None, None).unwrap();
+    assert_eq!(report.copies.len(), 1);
+    assert_eq!(report.copies[0].status, CopyStatus::Matches);
+    assert_eq!(report.copies[0].library_status, CopyStatus::Matches);
+    assert!(report.copies[0].local_changes.as_ref().unwrap().files.is_empty());
+
+    std::fs::write(installed.join("本地 备注.txt"), "content never sent to IPC").unwrap();
+    std::fs::write(installed.join("SKILL.md"), "local edits").unwrap();
+    std::fs::remove_file(installed.join("scripts/run.sh")).unwrap();
+    std::fs::write(source.join("SKILL.md"), SKILL_MD.replace("1.2.3", "1.2.4")).unwrap();
+
+    let report = service.check_copies(&registry, None, Some(&source)).unwrap();
+    let copy = &report.copies[0];
+    assert_eq!(copy.status, CopyStatus::Modified);
+    assert_eq!(
+        report.candidate.as_ref().unwrap().version.as_deref(),
+        Some("1.2.4")
+    );
+    let local = copy.local_changes.as_ref().unwrap();
+    assert_eq!((local.added, local.changed, local.removed), (1, 1, 1));
+    assert_eq!(local.files[2].path, "本地 备注.txt");
+    let next = copy.candidate_changes.as_ref().unwrap();
+    assert_eq!((next.added, next.changed, next.removed), (1, 1, 1));
+    let json = serde_json::to_string(&report).unwrap();
+    assert!(!json.contains("content never sent") && !json.contains("local edits"));
+    assert_eq!(
+        std::fs::read_to_string(installed.join("SKILL.md")).unwrap(),
+        "local edits"
+    );
+    assert_eq!(
+        std::fs::read_to_string(baseline.join("SKILL.md")).unwrap(),
+        SKILL_MD
+    );
+    assert_eq!(
+        db.list_skill_installations().unwrap()[0].content_hash,
+        receipt.content_hash
+    );
+
+    std::fs::write(baseline.join("SKILL.md"), "changed library").unwrap();
+    let copy = service
+        .check_copies(&registry, None, None)
+        .unwrap()
+        .copies
+        .remove(0);
+    assert_eq!(copy.library_status, CopyStatus::Modified);
+    assert!(
+        copy.local_changes.is_none(),
+        "unverified library cannot serve as baseline"
+    );
+    std::fs::rename(installed, tmp.path().join("moved")).unwrap();
+    let copy = service
+        .check_copies(&registry, None, None)
+        .unwrap()
+        .copies
+        .remove(0);
+    assert_eq!(copy.status, CopyStatus::Missing);
+    assert!(copy.current_hash.is_none() && !installed.exists());
+}
+
+#[test]
+fn check_copies_limits_project_scope_and_rejects_unrelated_or_invalid_sources() {
+    let (tmp, service, registry, _, _, _) = fixture();
+    let source = write_demo_skill(&tmp);
+    let workspace = tmp.path().join("project with spaces");
+    std::fs::create_dir_all(&workspace).unwrap();
+    install_for_check(&service, &registry, &source, Some(&workspace));
+    assert!(
+        service
+            .check_copies(&registry, None, None)
+            .unwrap()
+            .copies
+            .is_empty()
+    );
+    assert!(
+        service
+            .check_copies(&registry, Some(tmp.path()), None)
+            .unwrap()
+            .copies
+            .is_empty()
+    );
+    let report = service.check_copies(&registry, Some(&workspace), None).unwrap();
+    assert_eq!(report.copies.len(), 1);
+    assert_eq!(
+        report.copies[0].status,
+        agentdock_skills::updates::CopyStatus::Matches
+    );
+    let other = tmp.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("SKILL.md"), SKILL_MD.replace("demo-skill", "other")).unwrap();
+    let report = service
+        .check_copies(&registry, Some(&workspace), Some(&other))
+        .unwrap();
+    assert!(report.copies.is_empty());
+    for bad in [
+        tmp.path().to_owned(),
+        tmp.path().join("other/../other"),
+        "https://example.invalid".into(),
+    ] {
+        assert!(
+            service
+                .check_copies(&registry, Some(&workspace), Some(&bad))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn check_copies_does_not_follow_old_paths_or_hashes_from_untrusted_receipts() {
+    use agentdock_core::models::{Scope, SkillInstallPlanMeta, SkillInstallPlanTarget};
+    use agentdock_skills::updates::CopyStatus;
+    let (tmp, service, registry, _, db, _) = fixture();
+    let source = write_demo_skill(&tmp);
+    let meta = SkillInstallPlanMeta {
+        skill_name: "demo-skill".into(),
+        content_hash: "a".repeat(64),
+        version_label: None,
+        installs: vec![SkillInstallPlanTarget {
+            agent_id: "codex".into(),
+            scope: Scope::Global,
+            workspace: None,
+            target_path: source,
+        }],
+    };
+    db.record_skill_installs(&meta, "test", "local", None, None)
+        .unwrap();
+    let copy = service
+        .check_copies(&registry, None, None)
+        .unwrap()
+        .copies
+        .remove(0);
+    assert_eq!(copy.status, CopyStatus::Unverified);
+    assert!(copy.current_hash.is_none());
+    let mut bad_hash = meta;
+    bad_hash.content_hash = "../not-a-hash".into();
+    bad_hash.installs[0].target_path = tmp.path().join("home/.agents/skills/demo-skill");
+    db.record_skill_installs(&bad_hash, "test", "local", None, None)
+        .unwrap();
+    let report = service.check_copies(&registry, None, None).unwrap();
+    assert_eq!(report.copies.len(), 2);
+    assert!(
+        report
+            .copies
+            .iter()
+            .all(|copy| copy.library_status == CopyStatus::Unverified)
+    );
+    assert!(!serde_json::to_string(&report).unwrap().contains("../not-a-hash"));
+}
+
+#[test]
+fn check_copies_counts_all_changes_and_bounds_the_preview() {
+    let (tmp, service, registry, _, db, _) = fixture();
+    let source = write_demo_skill(&tmp);
+    install_for_check(&service, &registry, &source, None);
+    let installed = db.list_skill_installations().unwrap().remove(0).target_path;
+    for n in 0..104 {
+        std::fs::write(installed.join(format!("file-{n:03}.txt")), "small").unwrap();
+    }
+    let report = service.check_copies(&registry, None, None).unwrap();
+    let local = report.copies[0].local_changes.as_ref().unwrap();
+    assert_eq!(local.added, 104);
+    assert_eq!(local.files.len(), 100);
+    assert_eq!(local.files[0].path, "file-000.txt");
+}

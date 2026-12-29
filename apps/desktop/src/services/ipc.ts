@@ -5,9 +5,14 @@ import type {
   AppSettings,
   BackupRecord,
   ConfigLocation,
+  CopyReport,
+  PickKind,
   DashboardStats,
   ExecutionResult,
   GitHubSearchResponse,
+  ManagerPlan,
+  ManagerPlanRequest,
+  ManagerProviderInfo,
   McpImportPlanRequest,
   McpImportPreview,
   McpRemovePlanRequest,
@@ -30,6 +35,7 @@ import type {
   StartTaskRunRequest,
   TaskAgentInfo,
   TaskRunState,
+  TaskRunSummary,
   ToolDiagnostic,
   ValidationReport,
 } from "../types/api";
@@ -76,6 +82,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 }
 
 export const api = {
+  pickPath: (kind: PickKind) => call<string | null>("pick_path", { kind }),
   appInfo: () => call<AppInfo>("app_info"),
 
   settings: {
@@ -97,6 +104,7 @@ export const api = {
     call<ConfigLocation[]>("config_locations", { workspace: workspace ?? null }),
 
   skills: {
+    checkCopies: (source: string | null) => call<CopyReport>("skills_check_copies", { source }),
     list: (workspace?: string | null) =>
       call<SkillSummary[]>("skills_list", { workspace: workspace ?? null }),
     inspectSource: (source: SkillSourceInput) =>
@@ -165,9 +173,17 @@ export const api = {
 
   tasks: {
     agents: () => call<TaskAgentInfo[]>("task_agents"),
-    start: (request: StartTaskRunRequest) => call<TaskRunState>("task_start", { request }),
+    start: (request: StartTaskRunRequest, timeoutSecs: number | null, writeConfirmed: boolean) =>
+      call<TaskRunState>("task_start", { request, timeoutSecs, writeConfirmed }),
+    cancel: (runId: string, taskId: string | null) => call<void>("task_cancel", { runId, taskId }),
+    clearFinished: () => call<number>("task_clear_finished"),
     run: (runId: string) => call<TaskRunState>("task_run", { runId }),
-    runs: () => call<TaskRunState[]>("task_runs"),
+    runs: () => call<TaskRunSummary[]>("task_runs"),
+  },
+
+  manager: {
+    providers: () => call<ManagerProviderInfo[]>("manager_providers"),
+    plan: (request: ManagerPlanRequest) => call<ManagerPlan>("manager_plan", { request }),
   },
 
   openExternalUrl: (url: string) => call<void>("open_external_url", { url }),

@@ -925,6 +925,23 @@ impl SkillService {
         Ok(result)
     }
 
+    /// Reconcile active receipts with the selected workspace and a verified
+    /// local library copy. Optional candidate directories are operator input.
+    pub fn check_copies(
+        &self,
+        registry: &AgentRegistry,
+        workspace: Option<&Path>,
+        source: Option<&Path>,
+    ) -> Result<crate::updates::CopyReport> {
+        crate::updates::check(
+            &self.paths,
+            self.db.list_skill_installations()?,
+            registry,
+            workspace,
+            source,
+        )
+    }
+
     // ---- scanning -------------------------------------------------------
 
     pub fn scan_skill(&self, registry: &AgentRegistry, request: SkillScanRequest) -> Result<ScanReport> {

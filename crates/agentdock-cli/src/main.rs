@@ -153,7 +153,15 @@ enum SkillsCommand {
         #[arg(long)]
         yes: bool,
     },
-    /// Update checking is not implemented in v0.1.
+    /// Compare managed Skills with installation receipts and optional local source.
+    Check {
+        /// A single folder containing SKILL.md. No URLs are fetched.
+        #[arg(long)]
+        source: Option<PathBuf>,
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+    },
+    /// Applying upstream updates is not implemented. Use "skills check" to compare.
     Update {
         name: String,
         #[arg(long)]
@@ -560,9 +568,64 @@ fn run(cli: Cli) -> Result<()> {
                     print_execution(&result);
                 }
             }
+            SkillsCommand::Check { workspace, source } => {
+                let workspace = workspace_for(&app, workspace.as_deref())?;
+                let source = source
+                    .as_deref()
+                    .map(|path| {
+                        std::path::absolute(path)
+                            .map_err(|e| AgentDockError::io_path("resolve source", path, e))
+                    })
+                    .transpose()?;
+                let report = app.check_skill_copies(workspace.as_deref(), source.as_deref())?;
+                if json {
+                    print_json(&report)?;
+                } else {
+                    println!(
+                        "Checked {} managed copies at {}",
+                        report.copies.len(),
+                        report.checked_at
+                    );
+                    if let Some(candidate) = &report.candidate {
+                        println!(
+                            "Local candidate {}  SHA-256 {}",
+                            candidate.name, candidate.content_hash
+                        );
+                    }
+                    for copy in report.copies {
+                        println!(
+                            "{} [{} / {}]  copy {:?}  library {:?}",
+                            copy.name,
+                            copy.agent_id,
+                            copy.scope.as_str(),
+                            copy.status,
+                            copy.library_status
+                        );
+                        println!("  {}", copy.target.display());
+                        for (label, changes) in [
+                            ("Library to installed", copy.local_changes),
+                            ("Installed to candidate", copy.candidate_changes),
+                        ] {
+                            if let Some(changes) = changes {
+                                println!(
+                                    "  {label}  +{}  ~{}  -{}",
+                                    changes.added, changes.changed, changes.removed
+                                );
+                                for file in &changes.files {
+                                    println!("    {:?} {}", file.kind, file.path.escape_default());
+                                }
+                                let total = changes.added + changes.changed + changes.removed;
+                                if total > changes.files.len() {
+                                    println!("    and {} more", total - changes.files.len());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             SkillsCommand::Update { .. } => {
                 return Err(AgentDockError::Unsupported(
-                    "skill update checking is not implemented in v0.1; installed skills are never updated automatically".into(),
+                    "automatic Skill updates are unavailable. Use skills check --source <folder> for a local comparison".into(),
                 ));
             }
             SkillsCommand::Scan { path, workspace } => {

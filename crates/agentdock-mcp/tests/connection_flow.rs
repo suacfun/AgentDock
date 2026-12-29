@@ -283,7 +283,11 @@ impl Drop for HttpFixture {
 }
 
 fn handle_http_connection(mut stream: TcpStream) -> std::io::Result<()> {
+    // On Windows accepted sockets inherit the listener's nonblocking mode.
+    // The header/body loops below perform blocking reads with a deadline.
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(3)))?;
     let mut buffer = Vec::new();
     let header_end;
     loop {
@@ -344,4 +348,20 @@ fn handle_http_connection(mut stream: TcpStream) -> std::io::Result<()> {
     );
     stream.write_all(response.as_bytes())?;
     Ok(())
+}
+
+#[test]
+fn fixture_accepts_connection_before_the_client_sends_headers() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (stream, _) = listener.accept().unwrap();
+    let server = std::thread::spawn(move || handle_http_connection(stream));
+    std::thread::sleep(Duration::from_millis(40));
+    let sent = client.write_all(b"GET /mcp HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    server.join().unwrap().unwrap();
+    sent.unwrap();
+    let mut response = String::new();
+    client.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 405"));
 }

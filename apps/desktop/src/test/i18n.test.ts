@@ -40,6 +40,15 @@ describe("i18n resources", () => {
     expect(zhCN.nav.skills).toBe("技能");
   });
 
+  it("covers every dynamic task and run status in both languages", () => {
+    for (const locale of [en, zhCN]) {
+      expect(Object.keys(locale.tasks.runStatus).sort()).toEqual(["cancelled", "completed", "failed", "running"]);
+      expect(Object.keys(locale.tasks.taskStatus).sort()).toEqual([
+        "cancelled", "cancelling", "completed", "failed", "pending", "running", "timedOut",
+      ]);
+    }
+  });
+
   it("contains every static translation key used by the UI in both languages", () => {
     const enKeys = flatten(en);
     const zhKeys = flatten(zhCN);

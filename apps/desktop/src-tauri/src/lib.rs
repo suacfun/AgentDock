@@ -13,6 +13,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
+            commands::pick_path,
             commands::settings_get,
             commands::settings_update,
             commands::dashboard_get,
@@ -20,6 +21,7 @@ pub fn run() {
             commands::agents_validate,
             commands::config_locations,
             commands::skills_list,
+            commands::skills_check_copies,
             commands::skills_inspect_source,
             commands::skills_plan_install,
             commands::skills_plan_distribute,
@@ -53,10 +55,23 @@ pub fn run() {
             commands::task_start,
             commands::task_run,
             commands::task_runs,
+            commands::task_cancel,
+            commands::task_clear_finished,
+            commands::manager_providers,
+            commands::manager_plan,
         ])
-        .run(tauri::generate_context!());
-    if let Err(error) = result {
-        eprintln!("AgentDock failed to start: {error}");
-        std::process::exit(1);
+        .build(tauri::generate_context!());
+    match result {
+        Ok(app) => app.run(|handle, event| {
+            if matches!(event, tauri::RunEvent::Exit)
+                && let Some(service) = handle.try_state::<AgentDock>()
+            {
+                service.shutdown_tasks();
+            }
+        }),
+        Err(error) => {
+            eprintln!("AgentDock failed to start: {error}");
+            std::process::exit(1);
+        }
     }
 }

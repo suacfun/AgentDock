@@ -79,6 +79,7 @@ export function CommandPalette() {
       ["/skills", t("nav.skills")],
       ["/mcp", t("nav.mcp")],
       ["/tasks", t("nav.tasks")],
+      ["/manager", t("nav.manager")],
       ["/configurations", t("nav.configurations")],
       ["/discover", t("nav.discoverPage")],
       ["/updates", t("nav.updates")],

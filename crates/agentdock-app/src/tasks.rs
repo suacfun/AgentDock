@@ -1,10 +1,14 @@
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+use crate::task_output::read_output;
+use agentdock_adapters::cli::spawn_cli;
+use agentdock_core::redaction::display_text;
 
 use agentdock_core::{AgentDockError, Result};
 use chrono::{DateTime, Utc};
@@ -13,6 +17,8 @@ use uuid::Uuid;
 
 const MAX_TASKS: usize = 8;
 const MAX_OUTPUT_CHARS: usize = 120_000;
+const MAX_RUNS: usize = 30;
+const POLL: Duration = Duration::from_millis(40);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,8 +32,17 @@ pub enum TaskPermissionMode {
 pub enum TaskStatus {
     Pending,
     Running,
+    Cancelling,
+    Cancelled,
+    TimedOut,
     Completed,
     Failed,
+}
+
+impl TaskStatus {
+    fn active(self) -> bool {
+        matches!(self, Self::Pending | Self::Running | Self::Cancelling)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -73,10 +88,11 @@ pub struct TaskItemState {
     pub domain: String,
     pub agent_id: String,
     pub agent_name: String,
-    pub prompt: String,
     pub status: TaskStatus,
     pub output: String,
     pub output_truncated: bool,
+    #[serde(skip)]
+    output_chars: usize,
     pub error: Option<String>,
     pub exit_code: Option<i32>,
     pub started_at: Option<DateTime<Utc>>,
@@ -88,6 +104,7 @@ pub struct TaskItemState {
 #[serde(rename_all = "camelCase")]
 pub enum TaskRunStatus {
     Running,
+    Cancelled,
     Completed,
     Failed,
 }
@@ -100,12 +117,29 @@ pub struct TaskRunState {
     pub workspace: String,
     pub permission_mode: TaskPermissionMode,
     pub status: TaskRunStatus,
+    pub revision: u64,
+    pub timeout_secs: Option<u64>,
     pub created_at: DateTime<Utc>,
     pub finished_at: Option<DateTime<Utc>>,
     pub tasks: Vec<TaskItemState>,
 }
 
+/// Lightweight history for the UI. Fetch output only for the selected revision.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskRunSummary {
+    pub id: String,
+    pub goal: String,
+    pub status: TaskRunStatus,
+    pub revision: u64,
+    pub task_count: usize,
+    pub finished_count: usize,
+    pub created_at: DateTime<Utc>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
 struct TaskExecution {
+    timeout: Option<Duration>,
     index: usize,
     runtime: TaskAgentRuntime,
     workspace: PathBuf,
@@ -113,9 +147,15 @@ struct TaskExecution {
     permission: TaskPermissionMode,
 }
 
+#[derive(Default)]
+struct History {
+    runs: Vec<TaskRunState>,
+    closing: bool,
+}
+
 #[derive(Clone, Default)]
 pub struct TaskService {
-    runs: Arc<Mutex<Vec<TaskRunState>>>,
+    history: Arc<Mutex<History>>,
 }
 
 impl TaskService {
@@ -123,29 +163,114 @@ impl TaskService {
         Self::default()
     }
 
-    fn lock_runs(&self) -> std::sync::MutexGuard<'_, Vec<TaskRunState>> {
-        self.runs.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    fn lock(&self) -> std::sync::MutexGuard<'_, History> {
+        self.history
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn list_runs(&self) -> Vec<TaskRunState> {
-        let mut runs = self.lock_runs().clone();
+        let mut runs = self.lock().runs.clone();
         runs.sort_by_key(|run| std::cmp::Reverse(run.created_at));
         runs
     }
 
     pub fn get_run(&self, run_id: &str) -> Result<TaskRunState> {
-        self.lock_runs()
+        self.lock()
+            .runs
             .iter()
             .find(|run| run.id == run_id)
             .cloned()
             .ok_or_else(|| AgentDockError::NotFound(format!("task run '{run_id}' was not found")))
     }
 
+    pub fn summaries(&self) -> Vec<TaskRunSummary> {
+        self.lock()
+            .runs
+            .iter()
+            .rev()
+            .map(|run| TaskRunSummary {
+                id: run.id.clone(),
+                goal: run.goal.clone(),
+                status: run.status,
+                revision: run.revision,
+                task_count: run.tasks.len(),
+                finished_count: run.tasks.iter().filter(|task| !task.status.active()).count(),
+                created_at: run.created_at,
+                finished_at: run.finished_at,
+            })
+            .collect()
+    }
+
+    pub fn clear_finished(&self) -> usize {
+        let mut history = self.lock();
+        let before = history.runs.len();
+        history.runs.retain(|run| run.status == TaskRunStatus::Running);
+        before - history.runs.len()
+    }
+
+    /// Mark only non-terminal tasks. Workers own their process handles. No
+    /// caller can kill an arbitrary PID or rewrite the outcome of an old task.
+    pub fn cancel(&self, run_id: &str, task_id: Option<&str>) -> Result<()> {
+        let mut history = self.lock();
+        let run = history
+            .runs
+            .iter_mut()
+            .find(|run| run.id == run_id)
+            .ok_or_else(|| AgentDockError::NotFound("task run was not found".into()))?;
+        if let Some(id) = task_id
+            && !run.tasks.iter().any(|task| task.id == id)
+        {
+            return Err(AgentDockError::NotFound(
+                "task does not belong to this run".into(),
+            ));
+        }
+        Self::mark_cancelling(run, task_id);
+        Ok(())
+    }
+
+    fn mark_cancelling(run: &mut TaskRunState, task_id: Option<&str>) {
+        for task in &mut run.tasks {
+            if task_id.is_none_or(|id| task.id == id)
+                && matches!(task.status, TaskStatus::Pending | TaskStatus::Running)
+            {
+                task.status = TaskStatus::Cancelling;
+                run.revision += 1;
+            }
+        }
+    }
+
+    pub fn shutdown(&self) {
+        {
+            let mut history = self.lock();
+            history.closing = true;
+            for run in &mut history.runs {
+                Self::mark_cancelling(run, None);
+            }
+        }
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(3)
+            && self
+                .lock()
+                .runs
+                .iter()
+                .any(|r| r.status == TaskRunStatus::Running)
+        {
+            thread::sleep(POLL);
+        }
+    }
+
     pub(crate) fn start_run(
         &self,
         request: StartTaskRunRequest,
         runtimes: &BTreeMap<String, TaskAgentRuntime>,
+        timeout_secs: Option<u64>,
     ) -> Result<TaskRunState> {
+        if timeout_secs.is_some_and(|s| !(1..=86_400).contains(&s)) {
+            return Err(AgentDockError::InvalidInput(
+                "task time limit must be 1 to 86400 seconds".into(),
+            ));
+        }
         let goal = request.goal.trim().to_string();
         if goal.is_empty() {
             return Err(AgentDockError::InvalidInput(
@@ -161,9 +286,9 @@ impl TaskService {
             )));
         }
         let workspace = PathBuf::from(request.workspace.trim());
-        if workspace.as_os_str().is_empty() || !workspace.is_dir() {
+        if !workspace.is_absolute() || !workspace.is_dir() {
             return Err(AgentDockError::InvalidInput(
-                "the task workspace directory does not exist".into(),
+                "select an existing workspace directory using its absolute path".into(),
             ));
         }
 
@@ -183,18 +308,20 @@ impl TaskService {
             }
             if domain.is_empty() {
                 return Err(AgentDockError::InvalidInput(format!(
-                    "task '{title}' has no domain"
+                    "task {} has no domain",
+                    index + 1
                 )));
             }
             if prompt.is_empty() {
                 return Err(AgentDockError::InvalidInput(format!(
-                    "task '{title}' has no prompt"
+                    "task {} has no prompt",
+                    index + 1
                 )));
             }
             let runtime = runtimes.get(&task.agent_id).cloned().ok_or_else(|| {
                 AgentDockError::InvalidInput(format!(
-                    "agent '{}' for task '{}' has no runnable CLI",
-                    task.agent_id, title
+                    "the selected agent for task {} has no runnable CLI",
+                    index + 1
                 ))
             })?;
             let wrapped_prompt = wrapped_prompt(
@@ -205,14 +332,25 @@ impl TaskService {
                 &workspace,
                 request.permission_mode,
             );
+            if title.chars().count() > 200
+                || domain.len() > 80
+                || goal.chars().count() > 2000
+                || wrapped_prompt.encode_utf16().count() > 24_000
+                || wrapped_prompt.contains('\0')
+            {
+                return Err(AgentDockError::InvalidInput(format!(
+                    "task {} contains invalid or excessively long text",
+                    index + 1
+                )));
+            }
             states.push(TaskItemState {
                 id: format!("task-{}", Uuid::new_v4().simple()),
-                title,
-                domain,
+                title: display_text(&title).into_owned(),
+                domain: display_text(&domain).into_owned(),
                 agent_id: runtime.agent_id.clone(),
                 agent_name: runtime.display_name.clone(),
-                prompt,
                 status: TaskStatus::Pending,
+                output_chars: 0,
                 output: String::new(),
                 output_truncated: false,
                 error: None,
@@ -222,6 +360,7 @@ impl TaskService {
                 duration_ms: None,
             });
             executions.push(TaskExecution {
+                timeout: timeout_secs.map(Duration::from_secs),
                 index,
                 runtime,
                 workspace: workspace.clone(),
@@ -232,7 +371,9 @@ impl TaskService {
 
         let state = TaskRunState {
             id: run_id.clone(),
-            goal,
+            goal: display_text(&goal).into_owned(),
+            timeout_secs,
+            revision: 0,
             workspace: workspace.to_string_lossy().to_string(),
             permission_mode: request.permission_mode,
             status: TaskRunStatus::Running,
@@ -241,37 +382,78 @@ impl TaskService {
             tasks: states,
         };
         {
-            let mut runs = self.lock_runs();
-            runs.push(state.clone());
-            if runs.len() > 30 {
-                let remove_count = runs.len() - 30;
-                let mut removed = 0;
-                runs.retain(|run| {
-                    if removed < remove_count && run.status != TaskRunStatus::Running {
-                        removed += 1;
-                        false
-                    } else {
-                        true
-                    }
-                });
+            let mut history = self.lock();
+            if history.closing {
+                return Err(AgentDockError::InvalidInput(
+                    "task service is shutting down".into(),
+                ));
             }
+            let active = history
+                .runs
+                .iter()
+                .flat_map(|run| &run.tasks)
+                .filter(|task| task.status.active())
+                .count();
+            if active + executions.len() > MAX_TASKS {
+                return Err(AgentDockError::InvalidInput(format!(
+                    "at most {MAX_TASKS} active tasks across all runs; wait for a task to finish"
+                )));
+            }
+            if history.runs.len() >= MAX_RUNS
+                && let Some(index) = history
+                    .runs
+                    .iter()
+                    .position(|r| r.status != TaskRunStatus::Running)
+            {
+                history.runs.remove(index);
+            }
+            history.runs.push(state.clone());
         }
         for execution in executions {
             let service = self.clone();
-            let run_id = run_id.clone();
-            thread::spawn(move || service.execute_task(run_id, execution));
+            let id = run_id.clone();
+            let index = execution.index;
+            if let Err(error) = thread::Builder::new().spawn(move || service.execute_task(&id, execution)) {
+                self.finish_task(
+                    &run_id,
+                    index,
+                    Err(format!("failed to start task worker: {error}")),
+                    0,
+                );
+            }
         }
         Ok(state)
     }
 
-    fn execute_task(&self, run_id: String, execution: TaskExecution) {
+    fn execute_task(&self, run_id: &str, execution: TaskExecution) {
         let index = execution.index;
         let started = Instant::now();
-        self.update_task(&run_id, index, |task| {
+        let result = self.supervise(run_id, execution, started);
+        self.finish_task(run_id, index, result, started.elapsed().as_millis() as u64);
+    }
+
+    fn supervise(
+        &self,
+        run_id: &str,
+        execution: TaskExecution,
+        started: Instant,
+    ) -> std::result::Result<TaskEnd, String> {
+        let index = execution.index;
+        {
+            let mut history = self.lock();
+            let run = history
+                .runs
+                .iter_mut()
+                .find(|run| run.id == run_id)
+                .ok_or_else(|| "active run unavailable".to_string())?;
+            let task = &mut run.tasks[index];
+            if task.status == TaskStatus::Cancelling {
+                return Ok(TaskEnd::Cancelled);
+            }
             task.status = TaskStatus::Running;
             task.started_at = Some(Utc::now());
-        });
-
+            run.revision += 1;
+        }
         let mut command = build_agent_command(
             &execution.runtime,
             &execution.workspace,
@@ -283,163 +465,157 @@ impl TaskService {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
+        let mut child = spawn_cli(command).map_err(|e| format!("failed to start CLI: {e}"))?;
+        let stdout = child.stdout().take().ok_or("CLI stdout unavailable")?;
+        let stderr = child.stderr().take().ok_or("CLI stderr unavailable")?;
+        let readers = [
+            self.start_reader(run_id.to_owned(), index, stdout)?,
+            self.start_reader(run_id.to_owned(), index, stderr)?,
+        ];
 
-        let mut child = match command.spawn() {
-            Ok(child) => child,
-            Err(error) => {
-                self.finish_task(
-                    &run_id,
-                    index,
-                    TaskStatus::Failed,
-                    None,
-                    Some(format!("failed to start CLI: {error}")),
-                    started.elapsed().as_millis() as u64,
-                );
-                return;
+        let outcome = loop {
+            if let Some(exit) = child
+                .try_wait()
+                .map_err(|e| format!("wait for CLI failed: {e}"))?
+            {
+                break TaskEnd::Exited(exit);
             }
-        };
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let mut readers = Vec::new();
-        if let Some(stdout) = stdout {
-            let service = self.clone();
-            let run_id_reader = run_id.clone();
-            readers.push(thread::spawn(move || {
-                service.read_output(run_id_reader, index, stdout);
-            }));
-        }
-        if let Some(stderr) = stderr {
-            let service = self.clone();
-            let run_id_reader = run_id.clone();
-            readers.push(thread::spawn(move || {
-                service.read_output(run_id_reader, index, stderr);
-            }));
-        }
-        let status = child.wait();
-        for reader in readers {
-            let _ = reader.join();
-        }
-        let duration = started.elapsed().as_millis() as u64;
-        match status {
-            Ok(status) => {
-                let code = status.code();
-                self.finish_task(
-                    &run_id,
-                    index,
-                    if status.success() {
-                        TaskStatus::Completed
-                    } else {
-                        TaskStatus::Failed
-                    },
-                    code,
-                    if status.success() {
-                        None
-                    } else {
-                        Some(format!("CLI exited with code {}", code.unwrap_or(-1)))
-                    },
-                    duration,
-                );
-            }
-            Err(error) => self.finish_task(
-                &run_id,
-                index,
-                TaskStatus::Failed,
-                None,
-                Some(format!("wait for CLI failed: {error}")),
-                duration,
-            ),
-        }
-    }
-
-    fn read_output<R: Read>(&self, run_id: String, index: usize, mut reader: R) {
-        let mut buffer = [0_u8; 4096];
-        loop {
-            match reader.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(count) => {
-                    let text = String::from_utf8_lossy(&buffer[..count]);
-                    self.append_output(&run_id, index, &text);
+            let cancelled = self
+                .lock()
+                .runs
+                .iter()
+                .find(|run| run.id == run_id)
+                .is_none_or(|run| run.tasks[index].status == TaskStatus::Cancelling);
+            if cancelled || execution.timeout.is_some_and(|limit| started.elapsed() >= limit) {
+                if let Err(e) = child.kill() {
+                    // The CLI may have exited between the poll and the stop request.
+                    if let Ok(Some(exit)) = child.try_wait() {
+                        break TaskEnd::Exited(exit);
+                    }
+                    return Err(format!("could not stop the CLI process tree: {e}"));
                 }
-                Err(_) => break,
+                break if cancelled {
+                    TaskEnd::Cancelled
+                } else {
+                    TaskEnd::TimedOut
+                };
             }
+            thread::sleep(POLL);
+        };
+        // Release the process tree before joining readers. On Unix a child of
+        // an exited group leader can still hold the inherited pipes.
+        drop(child);
+        let drain = Instant::now();
+        for reader in readers {
+            while !reader.is_finished() {
+                if drain.elapsed() > Duration::from_secs(2) {
+                    return Err("CLI output remained open after exit".to_string());
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            reader
+                .join()
+                .map_err(|_| "output worker stopped unexpectedly")?
+                .map_err(|e| format!("failed to read CLI output: {e}"))?;
         }
+        Ok(outcome)
     }
 
-    fn append_output(&self, run_id: &str, index: usize, text: &str) {
-        let mut runs = self.lock_runs();
-        let Some(task) = runs
-            .iter_mut()
-            .find(|run| run.id == run_id)
-            .and_then(|run| run.tasks.get_mut(index))
-        else {
-            return;
+    fn start_reader(
+        &self,
+        run_id: String,
+        index: usize,
+        stream: impl Read + Send + 'static,
+    ) -> std::result::Result<thread::JoinHandle<io::Result<()>>, String> {
+        let service = self.clone();
+        thread::Builder::new()
+            .spawn(move || {
+                read_output(stream, |text, omitted| {
+                    service.append_output(&run_id, index, text, omitted)
+                })
+            })
+            .map_err(|e| format!("failed to start CLI output reader: {e}"))
+    }
+
+    fn append_output(&self, run_id: &str, index: usize, text: &str, omitted: bool) -> bool {
+        let mut history = self.lock();
+        let Some(run) = history.runs.iter_mut().find(|run| run.id == run_id) else {
+            return false;
         };
-        let remaining = MAX_OUTPUT_CHARS.saturating_sub(task.output.chars().count());
-        if remaining == 0 {
-            task.output_truncated = true;
-            return;
+        let task = &mut run.tasks[index];
+        if !task.status.active() {
+            return false;
         }
-        if text.chars().count() > remaining {
+        let remaining = MAX_OUTPUT_CHARS.saturating_sub(task.output_chars);
+        let chars = text.chars().count();
+        if chars > remaining {
             task.output.extend(text.chars().take(remaining));
-            task.output_truncated = true;
         } else {
             task.output.push_str(text);
         }
-    }
-
-    fn update_task<F>(&self, run_id: &str, index: usize, update: F)
-    where
-        F: FnOnce(&mut TaskItemState),
-    {
-        let mut runs = self.lock_runs();
-        if let Some(task) = runs
-            .iter_mut()
-            .find(|run| run.id == run_id)
-            .and_then(|run| run.tasks.get_mut(index))
-        {
-            update(task);
-        }
+        task.output_chars += chars.min(remaining);
+        task.output_truncated |= omitted || chars > remaining;
+        run.revision += 1;
+        chars <= remaining
     }
 
     fn finish_task(
         &self,
         run_id: &str,
         index: usize,
-        status: TaskStatus,
-        exit_code: Option<i32>,
-        error: Option<String>,
+        outcome: std::result::Result<TaskEnd, String>,
         duration_ms: u64,
     ) {
         let now = Utc::now();
-        let mut runs = self.lock_runs();
-        let Some(run) = runs.iter_mut().find(|run| run.id == run_id) else {
+        let mut history = self.lock();
+        let Some(run) = history.runs.iter_mut().find(|run| run.id == run_id) else {
             return;
         };
-        if let Some(task) = run.tasks.get_mut(index) {
-            task.status = status;
-            task.exit_code = exit_code;
-            task.error = error;
-            task.finished_at = Some(now);
-            task.duration_ms = Some(duration_ms);
+        let task = &mut run.tasks[index];
+        match outcome {
+            Ok(TaskEnd::Exited(exit)) => {
+                task.exit_code = exit.code();
+                if exit.success() {
+                    task.status = TaskStatus::Completed;
+                } else {
+                    task.status = TaskStatus::Failed;
+                    task.error = Some(exit.code().map_or_else(
+                        || format!("CLI stopped: {exit}"),
+                        |code| format!("CLI exited with code {code}"),
+                    ));
+                }
+            }
+            Ok(TaskEnd::Cancelled) => task.status = TaskStatus::Cancelled,
+            Ok(TaskEnd::TimedOut) => task.status = TaskStatus::TimedOut,
+            Err(error) => {
+                task.status = TaskStatus::Failed;
+                task.error = Some(error);
+            }
         }
-        let all_done = run
-            .tasks
-            .iter()
-            .all(|task| matches!(task.status, TaskStatus::Completed | TaskStatus::Failed));
-        if all_done {
-            run.status = if run.tasks.iter().any(|task| task.status == TaskStatus::Failed) {
+        task.finished_at = Some(now);
+        task.duration_ms = Some(duration_ms);
+        run.revision += 1;
+        if run.tasks.iter().all(|task| !task.status.active()) {
+            run.status = if run
+                .tasks
+                .iter()
+                .any(|task| matches!(task.status, TaskStatus::Failed | TaskStatus::TimedOut))
+            {
                 TaskRunStatus::Failed
+            } else if run.tasks.iter().any(|task| task.status == TaskStatus::Cancelled) {
+                TaskRunStatus::Cancelled
             } else {
                 TaskRunStatus::Completed
             };
             run.finished_at = Some(now);
         }
     }
+}
+
+enum TaskEnd {
+    Cancelled,
+    TimedOut,
+    Exited(std::process::ExitStatus),
 }
 
 fn wrapped_prompt(
@@ -507,9 +683,83 @@ fn build_agent_command(
             }
             command.arg(prompt);
         }
+        "gemini-cli" => {
+            command.arg("--output-format").arg("text");
+            command.arg("--approval-mode").arg(match permission {
+                TaskPermissionMode::ReadOnly => "plan",
+                TaskPermissionMode::WorkspaceWrite => "auto_edit",
+            });
+            command.arg("--skip-trust");
+            command.arg("-p").arg(prompt);
+        }
+        "opencode" => {
+            command.arg("run");
+            command.arg("--agent").arg(match permission {
+                TaskPermissionMode::ReadOnly => "plan",
+                TaskPermissionMode::WorkspaceWrite => "build",
+            });
+            command.arg(prompt);
+        }
         _ => {
             command.arg(prompt);
         }
     }
     command
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn runtime(agent_id: &str, program: &str) -> TaskAgentRuntime {
+        TaskAgentRuntime {
+            agent_id: agent_id.into(),
+            display_name: agent_id.into(),
+            program: PathBuf::from(program),
+        }
+    }
+
+    fn args(agent_id: &str, program: &str, permission: TaskPermissionMode) -> Vec<String> {
+        let command = build_agent_command(
+            &runtime(agent_id, program),
+            Path::new("workspace"),
+            "do the task",
+            permission,
+        );
+        command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn gemini_commands_select_plan_and_auto_edit_modes() {
+        let read_only = args("gemini-cli", "gemini", TaskPermissionMode::ReadOnly);
+        assert_eq!(
+            read_only,
+            vec![
+                "--output-format",
+                "text",
+                "--approval-mode",
+                "plan",
+                "--skip-trust",
+                "-p",
+                "do the task"
+            ]
+        );
+        let write = args("gemini-cli", "gemini", TaskPermissionMode::WorkspaceWrite);
+        assert!(
+            write
+                .windows(2)
+                .any(|pair| pair[0] == "--approval-mode" && pair[1] == "auto_edit")
+        );
+    }
+
+    #[test]
+    fn opencode_commands_select_plan_and_build_agents() {
+        let read_only = args("opencode", "opencode", TaskPermissionMode::ReadOnly);
+        assert_eq!(read_only, vec!["run", "--agent", "plan", "do the task"]);
+        let write = args("opencode", "opencode", TaskPermissionMode::WorkspaceWrite);
+        assert_eq!(write, vec!["run", "--agent", "build", "do the task"]);
+    }
 }

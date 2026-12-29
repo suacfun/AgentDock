@@ -7,7 +7,7 @@ This roadmap is a plan, not a statement of delivered functionality. The actual s
 Goal: a reliable local-first manager for Codex, Claude Code, and Cursor.
 
 - Tauri 2 desktop shell with production-quality, compact UI.
-- Codex, Claude Code, Cursor adapters with verified paths and capability flags.
+- Codex, Claude Code, Cursor, Gemini CLI, and OpenCode adapters with verified paths and capability flags.
 - Skills: local/ZIP/GitHub import, metadata parsing, security scan, plan/diff, copy install, distribution, managed removal, automatic backup/rollback.
 - MCP: read/import server configs, form/JSON edits with diff, safe plan execution, stdio and Streamable HTTP diagnostics, list tools/resources/prompts.
 - Backup/restore with previews and redaction.

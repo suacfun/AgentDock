@@ -1,3 +1,4 @@
+import { PathPicker } from "../../components/PathPicker";
 import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -54,6 +55,8 @@ const agentOptions = [
   { id: "codex", label: "OpenAI Codex" },
   { id: "claude-code", label: "Claude Code" },
   { id: "cursor", label: "Cursor" },
+  { id: "gemini-cli", label: "Gemini CLI" },
+  { id: "opencode", label: "OpenCode" },
 ];
 
 const sourceKinds: Array<{ id: "local" | "zip" | "github"; labelKey: string }> = [
@@ -648,6 +651,14 @@ function ImportSkillDialog({
   const [planBusy, setPlanBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const changeSource = (value: string) => {
+    setInspection(null);
+    setSelectedCandidates({});
+    setError(null);
+    if (sourceKind === "github") setGithubValue(value);
+    else setPathValue(value);
+  };
+
   const inspect = async () => {
     setError(null);
     setInspection(null);
@@ -737,6 +748,7 @@ function ImportSkillDialog({
             <Button
               key={kind.id}
               size="sm"
+              disabled={inspectBusy || planBusy}
               variant={sourceKind === kind.id ? "primary" : "default"}
               onClick={() => {
                 setSourceKind(kind.id);
@@ -753,13 +765,18 @@ function ImportSkillDialog({
       {sourceKind === "github" ? (
         <div className="field">
           <label className="label" htmlFor="skill-github">{t("skills.importDialog.github")}</label>
-          <input id="skill-github" className="input mono" placeholder={t("skills.importDialog.githubPlaceholder")} value={githubValue} onChange={(event) => setGithubValue(event.target.value)} />
+          <input id="skill-github" className="input mono" placeholder={t("skills.importDialog.githubPlaceholder")} value={githubValue} disabled={inspectBusy || planBusy} onChange={(event) => changeSource(event.target.value)} />
           <div className="field-hint">{t("skills.importDialog.githubHint")}</div>
         </div>
       ) : (
         <div className="field">
           <label className="label" htmlFor="skill-path">{sourceKind === "zip" ? t("skills.importDialog.zip") : t("skills.importDialog.local")}</label>
-          <input id="skill-path" className="input mono" placeholder={sourceKind === "zip" ? t("skills.importDialog.zipPlaceholder") : t("skills.importDialog.localPlaceholder")} value={pathValue} onChange={(event) => setPathValue(event.target.value)} />
+          <div className="path-field">
+            <input id="skill-path" className="input mono" placeholder={sourceKind === "zip" ? t("skills.importDialog.zipPlaceholder") : t("skills.importDialog.localPlaceholder")} value={pathValue} disabled={inspectBusy || planBusy} onChange={(event) => changeSource(event.target.value)} />
+            <PathPicker kind={sourceKind === "zip" ? "zip" : "folder"} disabled={inspectBusy || planBusy}
+              label={t(sourceKind === "zip" ? "skills.importDialog.zip" : "skills.importDialog.local")}
+              onPick={changeSource} />
+          </div>
           <div className="field-hint">{sourceKind === "zip" ? t("skills.importDialog.zipHint") : t("skills.importDialog.localHint")}</div>
         </div>
       )}

@@ -4,6 +4,7 @@ import { api } from "./ipc";
 export const queryKeys = {
   settings: ["settings"] as const,
   appInfo: ["app-info"] as const,
+  taskRuns: ["task-runs"] as const,
   dashboard: (workspace?: string | null) => ["dashboard", workspace ?? null] as const,
   agents: (workspace?: string | null) => ["agents", workspace ?? null] as const,
   configLocations: (workspace?: string | null) => ["config-locations", workspace ?? null] as const,
@@ -32,4 +33,16 @@ export function useCurrentWorkspace(): string | null {
 export function useInvalidateAll() {
   const queryClient = useQueryClient();
   return () => queryClient.invalidateQueries();
+}
+
+// Only the shell owns the timer. A selected run refreshes when its revision
+// changes. The other pages receive counts without retaining task output.
+export function useTaskRuns(poll = false) {
+  return useQuery({
+    queryKey: queryKeys.taskRuns,
+    queryFn: api.tasks.runs,
+    staleTime: 1_000,
+    refetchInterval: (query) =>
+      poll && query.state.data?.some((run) => run.status === "running") ? 1_000 : false,
+  });
 }

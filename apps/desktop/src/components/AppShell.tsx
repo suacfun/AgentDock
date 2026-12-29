@@ -1,10 +1,11 @@
-import { useEffect } from "react";
+import { Suspense, useEffect } from "react";
 import { Outlet, NavLink } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
   Bot,
   Compass,
+  Crown,
   FolderOpen,
   Info,
   LayoutDashboard,
@@ -22,10 +23,10 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "../services/ipc";
-import { queryKeys, useAppSettings, useCurrentWorkspace } from "../services/hooks";
+import { queryKeys, useAppSettings, useCurrentWorkspace, useTaskRuns } from "../services/hooks";
 import { useUiStore } from "../stores/ui";
 import { CommandPalette, TaskBanner, Toasts } from "./Overlays";
-import { IconButton } from "./ui";
+import { Badge, IconButton, LoadingBlock } from "./ui";
 
 const workspaceNav = [
   ["/", "nav.overview", LayoutDashboard, true],
@@ -33,6 +34,7 @@ const workspaceNav = [
   ["/skills", "nav.skills", Sparkles, false],
   ["/mcp", "nav.mcp", Server, false],
   ["/tasks", "nav.tasks", Workflow, false],
+  ["/manager", "nav.manager", Crown, false],
   ["/configurations", "nav.configurations", Settings2, false],
 ] as const;
 
@@ -52,6 +54,8 @@ export function AppShell() {
   const { t } = useTranslation();
   const settings = useAppSettings();
   const workspace = useCurrentWorkspace();
+  const runs = useTaskRuns(true);
+  const activeCount = (runs.data ?? []).reduce((sum, run) => sum + run.taskCount - run.finishedCount, 0);
   const setCommandOpen = useUiStore((state) => state.setCommandOpen);
   const task = useUiStore((state) => state.task);
   const pushToast = useUiStore((state) => state.pushToast);
@@ -118,6 +122,9 @@ export function AppShell() {
             <NavLink key={to} to={to} end={end} className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}>
               <Icon />
               <span>{t(label)}</span>
+              {(to === "/tasks" || to === "/manager") && activeCount > 0 ? (
+                <Badge tone="accent" title={t("tasks.active", { count: activeCount })}>{activeCount}</Badge>
+              ) : null}
             </NavLink>
           ))}
           <div className="nav-section-label">{t("nav.discover")}</div>
@@ -150,7 +157,9 @@ export function AppShell() {
         <div className="main-column">
           <TaskBanner />
           <main className="content-scroll">
-            <Outlet />
+            <Suspense fallback={<LoadingBlock />}>
+              <Outlet />
+            </Suspense>
           </main>
         </div>
       </div>
@@ -177,7 +186,7 @@ export function AppShell() {
           ) : null}
         </div>
         <div className="statusbar-group">
-          {task ? <span>{t("status.taskRunning")}</span> : <span>{t("status.ready")}</span>}
+          <span>{activeCount > 0 ? t("tasks.active", { count: activeCount }) : t(task ? "status.taskRunning" : "status.ready")}</span>
           <span>{t("status.version", { version: appInfo.data?.version ?? "0.1.0" })}</span>
         </div>
       </footer>

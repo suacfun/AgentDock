@@ -2,9 +2,32 @@
 
 All notable changes to AgentDock are documented here. Versions follow Semantic Versioning once a public release exists. Dates use the project's development timezone (Asia/Shanghai) unless noted.
 
-## [Unreleased candidate] — 0.1.0
+## [Unreleased] — after v0.1.0-rc.1
 
-This is a development candidate, not a published release. The project name and license require owner confirmation before release.
+### Added
+
+- Multi-agent task cancellation for one task or the whole run, per-task time limits, live run summaries, clear-finished-runs, and history search/status filters.
+- Task run Markdown reporting: in-app preview, clipboard copy, and `.md` download.
+- Quick task templates for code-review, test, and documentation combinations.
+- Read-only Skill copy verification page: compare managed copies against the content-addressed library and an optional local candidate, with per-file added/changed/removed previews.
+- Native file/folder/ZIP picker integration and route-level lazy loading in the desktop UI.
+- Gemini CLI and OpenCode adapters: CLI/config detection, user/project Skills, MCP stdio/HTTP/SSE (Gemini) or V2 local/remote (OpenCode), config validation, and multi-agent task runner commands.
+- Manager page and backend: OpenAI-compatible, Anthropic, and Gemini API providers analyze one goal into 1–8 tasks, assign available local agents by domain, allow plan review/editing, dispatch through the task runner, and show live run monitoring. API keys are optional per request and not persisted.
+- Bounded line-buffered CLI output with credential/control-sequence redaction before history/UI exposure; managed process trees for cancellation and cleanup.
+
+### Changed
+
+- Task output reads and process cleanup are safer under timeouts, cancellation, and high-volume output.
+- Update copy verification never follows stored URLs or applies changes automatically.
+
+### Verification
+
+- On 2026-12-29: Rust workspace `84 passed; 0 failed`; frontend `27 passed; 0 failed` across 8 Vitest files; `cargo fmt --check`, Clippy with `-D warnings`, strict TypeScript, and ESLint passed.
+- These changes are in the working tree and are not part of the published `v0.1.0-rc.1` tag.
+
+## [0.1.0-rc.1] — 2026-12-27
+
+Initial public pre-release. It is unsigned, and the project name and license still require owner confirmation for future releases.
 
 ### Added
 

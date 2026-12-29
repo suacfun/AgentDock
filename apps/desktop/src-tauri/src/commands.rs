@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
-use agentdock_app::{AgentDock, StartTaskRunRequest, TaskAgentInfo, TaskRunState};
+use agentdock_app::{
+    AgentDock, ManagerPlan, ManagerPlanRequest, ManagerProviderInfo, StartTaskRunRequest, TaskAgentInfo,
+    TaskPermissionMode, TaskRunState, TaskRunSummary,
+};
 use agentdock_core::models::{
     AgentInfo, AppSettings, BackupRecord, ConfigLocation, DashboardStats, McpServerView, McpTestResult,
     OperationRecord, ScanReport, SecurityFinding, SecuritySummary, SkillFileEntry, SkillSummary,
@@ -13,8 +16,29 @@ use agentdock_skills::{
     GithubSearchResponse, SkillDistributionRequest, SkillInstallPlanRequest, SkillRemovePlanRequest,
     SkillScanRequest, SkillSourceInput, SourceInspection,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::State;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PickKind {
+    Folder,
+    Zip,
+    File,
+}
+
+/// A selection returns a path for the form only. Opening the dialog neither
+/// executes the file nor imports, saves or grants filesystem access to it.
+#[tauri::command]
+pub async fn pick_path(window: tauri::WebviewWindow, kind: PickKind) -> ApiResult<Option<PathBuf>> {
+    let dialog = rfd::AsyncFileDialog::new().set_parent(&window);
+    let selection = match kind {
+        PickKind::Folder => dialog.pick_folder().await,
+        PickKind::Zip => dialog.add_filter("ZIP", &["zip"]).pick_file().await,
+        PickKind::File => dialog.pick_file().await,
+    };
+    Ok(selection.map(|selected| selected.path().to_path_buf()))
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -139,6 +163,16 @@ pub async fn skills_list(
     let app = state.inner().clone();
     let workspace = workspace_path(workspace);
     run_blocking(move || app.list_skill_summaries(workspace.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn skills_check_copies(
+    state: State<'_, AgentDock>,
+    source: Option<PathBuf>,
+) -> ApiResult<agentdock_skills::updates::CopyReport> {
+    let app = state.inner().clone();
+    // Only the persisted workspace is eligible for project receipts.
+    run_blocking(move || app.check_skill_copies(None, source.as_deref())).await
 }
 
 #[tauri::command]
@@ -450,9 +484,24 @@ pub async fn task_agents(state: State<'_, AgentDock>) -> ApiResult<Vec<TaskAgent
 pub async fn task_start(
     state: State<'_, AgentDock>,
     request: StartTaskRunRequest,
+    timeout_secs: Option<u64>,
+    write_confirmed: Option<bool>,
 ) -> ApiResult<TaskRunState> {
     let app = state.inner().clone();
-    run_blocking(move || app.start_task_run(request)).await
+    run_blocking(move || {
+        if app.settings()?.workspace.as_deref() != Some(request.workspace.as_str()) {
+            return Err(AgentDockError::InvalidInput(
+                "the selected workspace changed; review your settings and try again".into(),
+            ));
+        }
+        if request.permission_mode == TaskPermissionMode::WorkspaceWrite && write_confirmed != Some(true) {
+            return Err(AgentDockError::InvalidInput(
+                "confirm workspace write access before running tasks".into(),
+            ));
+        }
+        app.start_task_run_with_timeout(request, timeout_secs)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -462,7 +511,35 @@ pub async fn task_run(state: State<'_, AgentDock>, run_id: String) -> ApiResult<
 }
 
 #[tauri::command]
-pub async fn task_runs(state: State<'_, AgentDock>) -> ApiResult<Vec<TaskRunState>> {
+pub async fn task_runs(state: State<'_, AgentDock>) -> ApiResult<Vec<TaskRunSummary>> {
+    Ok(state.task_run_summaries())
+}
+
+#[tauri::command]
+pub async fn task_cancel(
+    state: State<'_, AgentDock>,
+    run_id: String,
+    task_id: Option<String>,
+) -> ApiResult<()> {
+    state.cancel_task(&run_id, task_id.as_deref()).map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn task_clear_finished(state: State<'_, AgentDock>) -> ApiResult<usize> {
+    Ok(state.clear_finished_tasks())
+}
+
+#[tauri::command]
+pub async fn manager_providers(state: State<'_, AgentDock>) -> ApiResult<Vec<ManagerProviderInfo>> {
     let app = state.inner().clone();
-    run_blocking(move || Ok(app.task_runs())).await
+    run_blocking(move || Ok(app.manager_providers())).await
+}
+
+#[tauri::command]
+pub async fn manager_plan(
+    state: State<'_, AgentDock>,
+    request: ManagerPlanRequest,
+) -> ApiResult<ManagerPlan> {
+    let app = state.inner().clone();
+    run_blocking(move || app.plan_manager_tasks(request)).await
 }

@@ -1,30 +1,15 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, Play, Plus, RefreshCw, Sparkles, Trash2, Workflow } from "lucide-react";
+import { Bot, Play, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api, normalizeError } from "../../services/ipc";
-import { useCurrentWorkspace } from "../../services/hooks";
+import { queryKeys, useCurrentWorkspace, useTaskRuns } from "../../services/hooks";
 import { useUiStore } from "../../stores/ui";
-import type {
-  TaskAgentInfo,
-  TaskPermissionMode,
-  TaskRunState,
-  TaskRunStatus,
-  TaskStatus,
-} from "../../types/api";
-import {
-  Badge,
-  Button,
-  ErrorBox,
-  LoadingBlock,
-  PageHeader,
-  Spinner,
-  formatDateTime,
-  type BadgeTone,
-} from "../../components/ui";
-
-type TaskDomain = "coding" | "frontend" | "review" | "testing" | "docs" | "refactor" | "research" | "debug";
+import type { StartTaskRunRequest, TaskAgentInfo, TaskPermissionMode } from "../../types/api";
+import { Badge, Button, ConfirmDialog, ErrorBox, LoadingBlock, PageHeader, Spinner } from "../../components/ui";
+import { TASK_DOMAINS, preferredAgentId, type TaskDomain } from "../../utils/taskDomains";
+import { RunHistory } from "./RunHistory";
 
 interface TaskDraft {
   key: string;
@@ -34,18 +19,62 @@ interface TaskDraft {
   prompt: string;
 }
 
-const DOMAINS: TaskDomain[] = ["coding", "frontend", "review", "testing", "docs", "refactor", "research", "debug"];
+type TaskTemplateId = "reviewTests" | "reviewDocs" | "testsDocs";
 
-const DOMAIN_PREFERENCES: Record<TaskDomain, string[]> = {
-  coding: ["codex", "cursor", "claude-code"],
-  frontend: ["cursor", "claude-code", "codex"],
-  review: ["claude-code", "codex", "cursor"],
-  testing: ["codex", "claude-code", "cursor"],
-  docs: ["claude-code", "codex", "cursor"],
-  refactor: ["cursor", "claude-code", "codex"],
-  research: ["claude-code", "codex", "cursor"],
-  debug: ["codex", "claude-code", "cursor"],
+interface TaskTemplateDefinition {
+  titleKey: string;
+  domain: TaskDomain;
+  prompt: string;
+}
+
+const DOMAINS = TASK_DOMAINS;
+
+const TASK_TEMPLATES: Record<TaskTemplateId, TaskTemplateDefinition[]> = {
+  reviewTests: [
+    {
+      titleKey: "tasks.templateReview",
+      domain: "review",
+      prompt:
+        "Review the current workspace changes for correctness, security, regressions, and missing tests. Do not modify files. Return prioritized findings with file references.",
+    },
+    {
+      titleKey: "tasks.templateTests",
+      domain: "testing",
+      prompt:
+        "Design and run relevant tests for the current changes. Report commands, results, and failures. Prefer fixing test files only and avoid unrelated production changes.",
+    },
+  ],
+  reviewDocs: [
+    {
+      titleKey: "tasks.templateReview",
+      domain: "review",
+      prompt:
+        "Review the current workspace changes for correctness, security, regressions, and missing tests. Do not modify files. Return prioritized findings with file references.",
+    },
+    {
+      titleKey: "tasks.templateDocs",
+      domain: "docs",
+      prompt:
+        "Update the relevant README, CHANGELOG, or user documentation to match the current changes. Keep all claims accurate and concise; do not modify code.",
+    },
+  ],
+  testsDocs: [
+    {
+      titleKey: "tasks.templateTests",
+      domain: "testing",
+      prompt:
+        "Design and run relevant tests for the current changes. Report commands, results, and failures. Prefer fixing test files only and avoid unrelated production changes.",
+    },
+    {
+      titleKey: "tasks.templateDocs",
+      domain: "docs",
+      prompt:
+        "Update the relevant README, CHANGELOG, or user documentation to match the current changes. Keep all claims accurate and concise; do not modify code.",
+    },
+  ],
 };
+
+const TASK_TEMPLATE_IDS: TaskTemplateId[] = ["reviewTests", "reviewDocs", "testsDocs"];
 
 let nextRowId = 0;
 
@@ -60,24 +89,6 @@ function newDraft(domain: TaskDomain, agentId: string): TaskDraft {
   };
 }
 
-function runTone(status: TaskRunStatus): BadgeTone {
-  if (status === "completed") return "success";
-  if (status === "failed") return "danger";
-  return "accent";
-}
-
-function taskTone(status: TaskStatus): BadgeTone {
-  if (status === "completed") return "success";
-  if (status === "failed") return "danger";
-  if (status === "running") return "accent";
-  return "muted";
-}
-
-function formatDuration(milliseconds: number): string {
-  if (milliseconds < 1000) return `${milliseconds} ms`;
-  return `${(milliseconds / 1000).toFixed(1)} s`;
-}
-
 export function TasksPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -85,9 +96,13 @@ export function TasksPage() {
   const queryClient = useQueryClient();
   const pushToast = useUiStore((state) => state.pushToast);
   const [goal, setGoal] = useState("");
-  const [permissionMode, setPermissionMode] = useState<TaskPermissionMode>("workspaceWrite");
+  const [permissionMode, setPermissionMode] = useState<TaskPermissionMode>("readOnly");
   const [rows, setRows] = useState<TaskDraft[]>([]);
+  const [templateId, setTemplateId] = useState("");
   const [runId, setRunId] = useState<string | null>(null);
+  const history = useRef<HTMLDivElement>(null);
+  const [timeoutSecs, setTimeoutSecs] = useState<number | null>(null);
+  const [pendingWrite, setPendingWrite] = useState<StartTaskRunRequest | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -96,40 +111,42 @@ export function TasksPage() {
     queryFn: api.tasks.agents,
     staleTime: 30_000,
   });
-  const runs = useQuery({
-    queryKey: ["task-runs"],
-    queryFn: api.tasks.runs,
-    refetchInterval: 4_000,
-  });
+  const runs = useTaskRuns();
+  const active = (runs.data ?? []).reduce((sum, run) => sum + run.taskCount - run.finishedCount, 0);
+  const free = Math.max(0, 8 - active);
 
   const availableAgents = useMemo(
     () => (agents.data ?? []).filter((agent) => agent.available),
     [agents.data],
   );
 
-  const selectedRunId = runId ?? runs.data?.[0]?.id ?? null;
-  const runQuery = useQuery({
-    queryKey: ["task-run", selectedRunId],
-    queryFn: () => api.tasks.run(selectedRunId ?? ""),
-    enabled: Boolean(selectedRunId),
-    refetchInterval: (query) => {
-      const data = query.state.data;
-      return data?.status === "running" ? 1_000 : false;
-    },
-  });
-  const shownRun = runQuery.data ?? runs.data?.find((run) => run.id === selectedRunId) ?? null;
-
-  const chooseAgent = (domain: TaskDomain): string => {
-    for (const candidate of DOMAIN_PREFERENCES[domain]) {
-      const found = availableAgents.find((agent) => agent.agentId === candidate);
-      if (found) return found.agentId;
-    }
-    return availableAgents[0]?.agentId ?? "";
+  const selectRun = (id: string | null) => {
+    setRunId(id);
+    if (id) history.current?.scrollIntoView?.({ block: "start" });
   };
+
+  const chooseAgent = (domain: TaskDomain): string => preferredAgentId(domain, availableAgents);
 
   const addTask = (domain: TaskDomain = "coding") => {
     setRows((current) => [...current, newDraft(domain, chooseAgent(domain))]);
     setError(null);
+  };
+
+  const addTemplate = (value: string) => {
+    setTemplateId("");
+    const template = TASK_TEMPLATES[value as TaskTemplateId];
+    if (!template) return;
+    setError(null);
+    setRows((current) => {
+      const room = Math.max(0, 8 - current.length);
+      if (room === 0) return current;
+      const additions = template.slice(0, room).map((definition) => ({
+        ...newDraft(definition.domain, chooseAgent(definition.domain)),
+        title: t(definition.titleKey),
+        prompt: definition.prompt,
+      }));
+      return [...current, ...additions];
+    });
   };
 
   const updateRow = (key: string, patch: Partial<TaskDraft>) => {
@@ -149,7 +166,7 @@ export function TasksPage() {
     setRows((current) => current.filter((row) => row.key !== key));
   };
 
-  const startRun = async () => {
+  const startRun = () => {
     setError(null);
     if (!goal.trim()) {
       setError(t("tasks.goalRequired"));
@@ -167,29 +184,40 @@ export function TasksPage() {
       setError(t("tasks.taskInvalid"));
       return;
     }
+    if (rows.some((row) => !availableAgents.some((agent) => agent.agentId === row.agentId))) {
+      setError(t("tasks.agentGone"));
+      return;
+    }
+    const request = {
+      goal: goal.trim(),
+      workspace,
+      permissionMode,
+      tasks: rows.map((row) => ({
+        title: row.title.trim(),
+        domain: row.domain,
+        agentId: row.agentId,
+        prompt: row.prompt.trim(),
+      })),
+    };
+    if (permissionMode === "workspaceWrite") setPendingWrite(request);
+    else void submit(request, false);
+  };
+
+  const submit = async (request: StartTaskRunRequest, confirmed: boolean) => {
+    if (busy) return;
     setBusy(true);
     try {
-      const run = await api.tasks.start({
-        goal: goal.trim(),
-        workspace,
-        permissionMode,
-        tasks: rows.map((row) => ({
-          title: row.title.trim(),
-          domain: row.domain,
-          agentId: row.agentId,
-          prompt: row.prompt.trim(),
-        })),
-      });
-      setRunId(run.id);
-      queryClient.setQueryData(["task-run", run.id], run);
-      await queryClient.invalidateQueries({ queryKey: ["task-runs"] });
-      pushToast({ kind: "success", title: t("tasks.runTitle"), message: t("tasks.taskCount", { count: run.tasks.length }) });
+      const run = await api.tasks.start(request, timeoutSecs, confirmed);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.taskRuns });
+      selectRun(run.id);
+      pushToast({ kind: "info", title: t("tasks.runStarted"), message: t("tasks.taskCount", { count: run.tasks.length }) });
     } catch (startError) {
       const message = normalizeError(startError).message;
       setError(message);
       pushToast({ kind: "error", title: t("errors.actionFailed"), message });
     } finally {
       setBusy(false);
+      setPendingWrite(null);
     }
   };
 
@@ -242,6 +270,7 @@ export function TasksPage() {
             <label className="label" htmlFor="tasks-goal">{t("tasks.goalLabel")}</label>
             <textarea
               id="tasks-goal"
+              maxLength={2000}
               className="textarea"
               rows={3}
               value={goal}
@@ -249,7 +278,7 @@ export function TasksPage() {
               placeholder={t("tasks.goalPlaceholder")}
             />
           </div>
-          <div className="field-row">
+          <div className="field-row-3 task-fields">
             <div className="field" style={{ marginBottom: 0 }}>
               <span className="label">{t("tasks.workspaceLabel")}</span>
               {workspace ? (
@@ -280,10 +309,19 @@ export function TasksPage() {
                 {permissionMode === "readOnly" ? t("tasks.readOnlyHint") : t("tasks.workspaceWriteHint")}
               </div>
             </div>
+            <div className="field">
+              <label className="label" htmlFor="tasks-time-limit">{t("tasks.timeLimit")}</label>
+              <select id="tasks-time-limit" className="select" value={timeoutSecs ?? 0}
+                onChange={(event) => setTimeoutSecs(Number(event.target.value) || null)}>
+                <option value={0}>{t("tasks.noLimit")}</option>
+                {[1, 5, 15, 30, 60, 120].map((minutes) => (
+                  <option key={minutes} value={minutes * 60}>{t("tasks.minutes", { count: minutes })}</option>
+                ))}
+              </select>
+            </div>
           </div>
-          <div className={permissionMode === "workspaceWrite" ? "warning-box" : "info-box"} style={{ marginTop: 4 }}>
-            {t("tasks.concurrencyHint")}
-          </div>
+          <div className="field-hint">{t("tasks.safety")}</div>
+          {permissionMode === "workspaceWrite" && <div className="warning-box">{t("tasks.concurrencyHint")}</div>}
         </div>
       </section>
 
@@ -291,6 +329,19 @@ export function TasksPage() {
         <div className="panel-header">
           <span className="panel-title">{t("tasks.taskList")} ({rows.length})</span>
           <div className="row wrap">
+            <select
+              className="select"
+              style={{ width: "auto", minWidth: 150 }}
+              aria-label={t("tasks.quickTemplates")}
+              value={templateId}
+              disabled={rows.length >= 8}
+              onChange={(event) => addTemplate(event.target.value)}
+            >
+              <option value="">{t("tasks.chooseTemplate")}</option>
+              {TASK_TEMPLATE_IDS.map((id) => (
+                <option key={id} value={id}>{t(`tasks.template${id[0].toUpperCase()}${id.slice(1)}`)}</option>
+              ))}
+            </select>
             <Button size="sm" onClick={() => addTask()} disabled={rows.length >= 8}>
               <Plus /> {t("tasks.addTask")}
             </Button>
@@ -306,25 +357,27 @@ export function TasksPage() {
               <div className="panel" key={row.key} style={{ background: "var(--panel-2)" }}>
                 <div className="panel-body">
                   <div className="row-between" style={{ marginBottom: 8 }}>
-                    <strong>#{index + 1}</strong>
+                    <strong>{t("tasks.taskNumber", { number: index + 1 })}</strong>
                     <Button size="sm" variant="ghost" onClick={() => removeRow(row.key)}>
                       <Trash2 /> {t("tasks.removeTask")}
                     </Button>
                   </div>
-                  <div className="field-row-3">
+                  <div className="field-row-3 task-fields">
                     <div className="field" style={{ marginBottom: 0 }}>
-                      <label className="label">{t("tasks.titleLabel")}</label>
+                      <label className="label" htmlFor={row.key + "-title"}>{t("tasks.titleLabel")}</label>
                       <input
                         className="input"
+                        id={row.key + "-title"} maxLength={200}
                         value={row.title}
                         onChange={(event) => updateRow(row.key, { title: event.target.value })}
                         placeholder={t("tasks.titlePlaceholder")}
                       />
                     </div>
                     <div className="field" style={{ marginBottom: 0 }}>
-                      <label className="label">{t("tasks.domainLabel")}</label>
+                      <label className="label" htmlFor={row.key + "-domain"}>{t("tasks.domainLabel")}</label>
                       <select
                         className="select"
+                        id={row.key + "-domain"}
                         value={row.domain}
                         onChange={(event) => changeDomain(row, event.target.value as TaskDomain)}
                       >
@@ -334,9 +387,10 @@ export function TasksPage() {
                       </select>
                     </div>
                     <div className="field" style={{ marginBottom: 0 }}>
-                      <label className="label">{t("tasks.agentLabel")}</label>
+                      <label className="label" htmlFor={row.key + "-agent"}>{t("tasks.agentLabel")}</label>
                       <select
                         className="select"
+                        id={row.key + "-agent"}
                         value={row.agentId}
                         onChange={(event) => updateRow(row.key, { agentId: event.target.value })}
                       >
@@ -350,11 +404,12 @@ export function TasksPage() {
                     </div>
                   </div>
                   <div className="field" style={{ marginBottom: 0, marginTop: 10 }}>
-                    <label className="label">{t("tasks.promptLabel")}</label>
+                    <label className="label" htmlFor={row.key + "-prompt"}>{t("tasks.promptLabel")}</label>
                     <textarea
                       className="textarea"
                       rows={3}
-                      value={row.prompt}
+                      id={row.key + "-prompt"} maxLength={20000}
+                        value={row.prompt}
                       onChange={(event) => updateRow(row.key, { prompt: event.target.value })}
                       placeholder={t("tasks.promptPlaceholder")}
                     />
@@ -369,86 +424,28 @@ export function TasksPage() {
             <Button
               variant="primary"
               onClick={() => void startRun()}
-              disabled={busy || rows.length === 0 || availableAgents.length === 0 || !workspace}
+              disabled={busy || rows.length === 0 || availableAgents.length === 0 || !workspace || rows.length > free}
             >
               {busy ? <Spinner /> : <Play />} {busy ? t("tasks.starting") : t("tasks.run")}
             </Button>
+            <span className="text-xs muted">{t("tasks.capacity", { free })}</span>
           </div>
         </div>
       </section>
 
-      {runQuery.isError ? <div style={{ marginBottom: 12 }}><ErrorBox message={normalizeError(runQuery.error).message} /></div> : null}
-
-      {shownRun ? (
-        <section className="panel" style={{ marginBottom: 14 }}>
-          <div className="panel-header">
-            <span className="panel-title">
-              <Workflow size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />
-              {t("tasks.runTitle")}
-            </span>
-            <Badge tone={runTone(shownRun.status)}>{t(`tasks.runStatus.${shownRun.status}`)}</Badge>
-          </div>
-          <div className="panel-body">
-            <div className="detail-section" style={{ marginTop: 0 }}>
-              <div className="section-title">{t("tasks.goalLabel")}</div>
-              <p className="text-sm" style={{ marginTop: 0 }}>{shownRun.goal}</p>
-              <div className="scan-summary">
-                <span><strong>{t("tasks.workspaceLabel")}:</strong> <span className="mono break">{shownRun.workspace}</span></span>
-                <span><strong>{t("tasks.permissionLabel")}:</strong> {shownRun.permissionMode === "readOnly" ? t("tasks.permissionReadOnly") : t("tasks.permissionWorkspaceWrite")}</span>
-                <span>{t("tasks.created", { date: formatDateTime(shownRun.createdAt) })}</span>
-              </div>
-            </div>
-            <div className="stack">
-              {shownRun.tasks.map((task) => (
-                <div className="info-box" key={task.id}>
-                  <div className="row wrap">
-                    <strong>{task.title}</strong>
-                    <Badge tone="accent">{task.agentName}</Badge>
-                    <Badge>{t(`tasks.domains.${task.domain}`, { defaultValue: task.domain })}</Badge>
-                    <Badge tone={taskTone(task.status)}>{t(`tasks.taskStatus.${task.status}`)}</Badge>
-                    {task.exitCode != null ? <span className="text-xs muted">{t("tasks.exitCode")}: {task.exitCode}</span> : null}
-                    {task.durationMs != null ? <span className="text-xs muted">{t("tasks.duration")}: {formatDuration(task.durationMs)}</span> : null}
-                  </div>
-                  {task.error ? <div className="error-box" style={{ marginTop: 8 }}>{task.error}</div> : null}
-                  <details open={task.status === "running" || task.status === "failed" ? true : undefined} style={{ marginTop: 8 }}>
-                    <summary className="clickable text-xs muted">{t("tasks.output")}</summary>
-                    <pre className="code-block" style={{ maxHeight: 320, overflow: "auto", whiteSpace: "pre-wrap" }}>
-                      {task.output || t("tasks.noOutput")}
-                    </pre>
-                    {task.outputTruncated ? <div className="text-xs muted">{t("tasks.outputTruncated")}</div> : null}
-                  </details>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-      ) : null}
-
-      <section className="panel">
-        <div className="panel-header">
-          <span className="panel-title">{t("tasks.historyTitle")}</span>
-          <Button size="sm" variant="ghost" onClick={() => void runs.refetch()}>
-            <RefreshCw /> {t("tasks.refreshHistory")}
-          </Button>
-        </div>
-        <div className="panel-body">
-          {runs.isLoading ? <LoadingBlock /> : null}
-          {runs.isError ? <ErrorBox message={normalizeError(runs.error).message} /> : null}
-          {runs.data && runs.data.length === 0 ? <div className="info-box">{t("tasks.historyEmpty")}</div> : null}
-          {(runs.data ?? []).map((run: TaskRunState) => (
-            <div className="list-row" key={run.id}>
-              <div className="grow">
-                <div className="list-row-title break">{run.goal}</div>
-                <div className="list-row-meta">{formatDateTime(run.createdAt)} · {t("tasks.taskCount", { count: run.tasks.length })}</div>
-              </div>
-              <Badge tone={runTone(run.status)}>{t(`tasks.runStatus.${run.status}`)}</Badge>
-              <Button size="sm" variant={run.id === selectedRunId ? "primary" : "default"} onClick={() => setRunId(run.id)}>
-                {t("tasks.viewRun")}
-              </Button>
-            </div>
-          ))}
-        </div>
-      </section>
+      <div ref={history}>
+        <RunHistory runId={runId} onSelect={selectRun} />
+      </div>
+      <ConfirmDialog
+        open={!!pendingWrite}
+        danger
+        title={t("tasks.confirmWrite")}
+        description={t("tasks.confirmWriteBody", { workspace: pendingWrite?.workspace, count: pendingWrite?.tasks.length })}
+        confirmLabel={t("tasks.workspaceWrite")}
+        busy={busy}
+        onClose={() => setPendingWrite(null)}
+        onConfirm={() => { if (pendingWrite) void submit(pendingWrite, true); }}
+      />
     </div>
   );
 }

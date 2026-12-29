@@ -270,8 +270,12 @@ impl AgentAdapter for ClaudeAdapter {
         "Claude Code"
     }
 
+    fn cli_path(&self) -> Option<PathBuf> {
+        resolve_executable("claude", &self.env, self.overrides.cli_path.as_deref())
+    }
+
     fn detect(&self) -> Result<AgentDetection> {
-        let cli = resolve_executable("claude", &self.env, self.overrides.cli_path.as_deref());
+        let cli = self.cli_path();
         let version = cli
             .as_ref()
             .and_then(|path| probe_version(path, &["--version"], &self.env, 4));

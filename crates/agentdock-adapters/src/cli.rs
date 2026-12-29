@@ -1,9 +1,10 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
-use wait_timeout::ChildExt;
+use process_wrap::std::{ChildWrapper, CommandWrap, KillOnDrop};
 
 use crate::env::AdapterEnvironment;
 
@@ -54,6 +55,31 @@ fn executable_names(name: &str, env: &AdapterEnvironment) -> Vec<String> {
     }
 }
 
+/// Both version probes and user-requested tasks own a process tree. Keep the
+/// guard outermost so dropping it on timeout or any error also reaps the CLI.
+pub fn spawn_cli(command: Command) -> std::io::Result<Box<dyn ChildWrapper>> {
+    let mut wrapped = CommandWrap::from(command);
+    #[cfg(windows)]
+    wrapped
+        .wrap(process_wrap::std::CreationFlags(0x0800_0000))
+        .wrap(process_wrap::std::JobObject);
+    #[cfg(unix)]
+    wrapped.wrap(process_wrap::std::ProcessGroup::leader());
+    wrapped.wrap(KillOnDrop).spawn()
+}
+
+fn version_reader(stream: impl Read + Send + 'static) -> Option<thread::JoinHandle<String>> {
+    thread::Builder::new()
+        .spawn(move || {
+            let mut bytes = Vec::new();
+            if stream.take(8192).read_to_end(&mut bytes).is_err() {
+                return String::new();
+            }
+            String::from_utf8_lossy(&bytes).into_owned()
+        })
+        .ok()
+}
+
 /// Run a CLI's non-mutating version command with a hard timeout. The executable
 /// comes only from a resolved path; no shell or untrusted version probe is used.
 pub fn probe_version(
@@ -80,30 +106,26 @@ pub fn probe_version(
             command.env(key, value);
         }
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let mut child = command.spawn().ok()?;
-    let status = match child.wait_timeout(Duration::from_secs(timeout_secs)) {
-        Ok(Some(status)) => status,
-        _ => {
-            let _ = child.kill();
-            let _ = child.wait();
+    let mut child = spawn_cli(command).ok()?;
+    // Drain both pipes while waiting. A child that leaves the pipe open must
+    // not block a version check beyond its deadline.
+    let stdout = version_reader(child.stdout().take()?)?;
+    let stderr = version_reader(child.stderr().take()?)?;
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().ok()?
+            && stdout.is_finished()
+            && stderr.is_finished()
+        {
+            break status;
+        }
+        if started.elapsed() >= Duration::from_secs(timeout_secs) {
             return None;
         }
+        thread::sleep(Duration::from_millis(20));
     };
-    let mut stdout = String::new();
-    let mut stderr = String::new();
-    if let Some(mut out) = child.stdout.take() {
-        let _ = out.read_to_string(&mut stdout);
-    }
-    if let Some(mut err) = child.stderr.take() {
-        let _ = err.read_to_string(&mut stderr);
-    }
+    let stdout = stdout.join().ok()?;
+    let stderr = stderr.join().ok()?;
     let text = if stdout.trim().is_empty() { stderr } else { stdout };
     let first_line = text
         .lines()
@@ -113,7 +135,10 @@ pub fn probe_version(
     if first_line.is_empty() {
         return None;
     }
-    let mut version = first_line.chars().take(120).collect::<String>();
+    let mut version = agentdock_core::redaction::display_text(first_line)
+        .chars()
+        .take(120)
+        .collect::<String>();
     if !status.success() {
         version = format!("{version} (exit {})", status.code().unwrap_or(-1));
     }

@@ -55,7 +55,7 @@ toml_edit = { version = "0.25.22", features = ["serde"] }
 url = "2.5.7"
 uuid = { version = "1.30.0", features = ["v4", "serde"] }
 walkdir = "3.1.1"
-wait-timeout = "0.2.1"
+process-wrap = { version = "11.1.0", features = ["std"] }
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
 [profile.dev]

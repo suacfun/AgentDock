@@ -10,10 +10,14 @@
   },
   "scripts": {
     "dev": "pnpm --filter @agentdock/desktop tauri:dev",
+    "smoke:windows": "node scripts/smoke-windows.mjs",
     "build": "pnpm --filter @agentdock/desktop build",
     "typecheck": "pnpm -r --if-present typecheck",
     "lint": "pnpm -r --if-present lint",
     "test": "pnpm -r --if-present test",
     "tauri": "pnpm --filter @agentdock/desktop tauri"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
   }
 }

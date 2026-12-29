@@ -1,24 +1,26 @@
-import { useEffect } from "react";
+import { lazy, useEffect } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { AppShell } from "../components/AppShell";
 import { ErrorBox, Button } from "../components/ui";
 import { normalizeError } from "../services/ipc";
 import { useAppSettings } from "../services/hooks";
-import { AboutPage } from "../features/dashboard/AboutPage";
-import { AgentsPage } from "../features/agents/AgentsPage";
-import { BackupsPage } from "../features/backups/BackupsPage";
-import { ConfigurationsPage } from "../features/configuration/ConfigurationsPage";
 import { DashboardPage } from "../features/dashboard/DashboardPage";
-import { DiagnosticsPage } from "../features/diagnostics/DiagnosticsPage";
-import { GitHubDiscoverPage } from "../features/discover/GitHubDiscoverPage";
-import { LogsPage } from "../features/logs/LogsPage";
-import { McpPage } from "../features/mcp/McpPage";
-import { TasksPage } from "../features/tasks/TasksPage";
-import { PlannedPage } from "../features/planned/PlannedPage";
-import { SecurityPage } from "../features/security/SecurityPage";
-import { SettingsPage } from "../features/settings/SettingsPage";
-import { SkillsPage } from "../features/skills/SkillsPage";
+
+const AboutPage = lazy(() => import("../features/dashboard/AboutPage").then((page) => ({ default: page.AboutPage })));
+const AgentsPage = lazy(() => import("../features/agents/AgentsPage").then((page) => ({ default: page.AgentsPage })));
+const BackupsPage = lazy(() => import("../features/backups/BackupsPage").then((page) => ({ default: page.BackupsPage })));
+const ConfigurationsPage = lazy(() => import("../features/configuration/ConfigurationsPage").then((page) => ({ default: page.ConfigurationsPage })));
+const DiagnosticsPage = lazy(() => import("../features/diagnostics/DiagnosticsPage").then((page) => ({ default: page.DiagnosticsPage })));
+const GitHubDiscoverPage = lazy(() => import("../features/discover/GitHubDiscoverPage").then((page) => ({ default: page.GitHubDiscoverPage })));
+const LogsPage = lazy(() => import("../features/logs/LogsPage").then((page) => ({ default: page.LogsPage })));
+const ManagerPage = lazy(() => import("../features/manager/ManagerPage").then((page) => ({ default: page.ManagerPage })));
+const McpPage = lazy(() => import("../features/mcp/McpPage").then((page) => ({ default: page.McpPage })));
+const TasksPage = lazy(() => import("../features/tasks/TasksPage").then((page) => ({ default: page.TasksPage })));
+const UpdatesPage = lazy(() => import("../features/updates/UpdatesPage").then((page) => ({ default: page.UpdatesPage })));
+const SecurityPage = lazy(() => import("../features/security/SecurityPage").then((page) => ({ default: page.SecurityPage })));
+const SettingsPage = lazy(() => import("../features/settings/SettingsPage").then((page) => ({ default: page.SettingsPage })));
+const SkillsPage = lazy(() => import("../features/skills/SkillsPage").then((page) => ({ default: page.SkillsPage })));
 
 export default function App() {
   const { t, i18n } = useTranslation();
@@ -76,9 +78,10 @@ export default function App() {
         <Route path="skills" element={<SkillsPage />} />
         <Route path="mcp" element={<McpPage />} />
         <Route path="tasks" element={<TasksPage />} />
+        <Route path="manager" element={<ManagerPage />} />
         <Route path="configurations" element={<ConfigurationsPage />} />
         <Route path="discover" element={<GitHubDiscoverPage />} />
-        <Route path="updates" element={<PlannedPage kind="updates" />} />
+        <Route path="updates" element={<UpdatesPage />} />
         <Route path="security" element={<SecurityPage />} />
         <Route path="diagnostics" element={<DiagnosticsPage />} />
         <Route path="backups" element={<BackupsPage />} />
